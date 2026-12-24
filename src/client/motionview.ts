@@ -38,6 +38,8 @@ export class Timeline {
     const b = F[i].ents.get(id), c = F[i + 1]?.ents.get(id);
     if (!b && !c) return false;
     if (!b || !c) { const e = (b ?? c)!; out.x = e.x; out.z = e.z; out.yaw = e.yaw; out.mode = e.mode; return true; }
+    // through a staff door: be here, then be there, never streak across the shop
+    if (Math.hypot(c.x - b.x, c.z - b.z) > 2) { const e = t - F[i].t < (F[i + 1].t - F[i].t) / 2 ? b : c; out.x = e.x; out.z = e.z; out.yaw = e.yaw; out.mode = e.mode; return true; }
     const h = F[i + 1].t - F[i].t, u = Math.max(0, Math.min(1, (t - F[i].t) / h)), u2 = u * u, u3 = u2 * u;
     // Positions and speeds match at both ends, so consecutive pieces join without a kink.
     const curve = (p0: number, m0: number, p1: number, m1: number) =>
@@ -54,8 +56,8 @@ export class Timeline {
 export class Predictor {
   body: Body | null = null; prev = { x: 0, z: 0, yaw: 0 };
   pending: { seq: number; inp: Input }[] = [];
-  seq = 0; acc = 0; ex = 0; ez = 0; guard = false; corrections = 0;
-  reset() { this.body = null; this.pending = []; this.ex = this.ez = 0; this.acc = 0; }
+  seq = 0; acc = 0; ex = 0; ez = 0; evx = 0; evz = 0; guard = false; corrections = 0;
+  reset() { this.body = null; this.pending = []; this.ex = this.ez = this.evx = this.evz = 0; this.acc = 0; }
   server(s: Snap) {
     if (!s.self) { this.body = null; this.pending = []; return; }
     this.pending = this.pending.filter((p) => p.seq > s.ack);
@@ -63,7 +65,7 @@ export class Predictor {
     for (const p of this.pending) stepBody(n, p.inp, this.guard);
     if (!this.body) { this.body = n; this.prev = { x: n.x, z: n.z, yaw: n.yaw }; return; }
     const dx = this.body.x - n.x, dz = this.body.z - n.z, d = Math.hypot(dx, dz);
-    if (d > 2.5) { this.ex = this.ez = 0; this.prev = { x: n.x, z: n.z, yaw: n.yaw }; }
+    if (d > 2.5) { this.ex = this.ez = this.evx = this.evz = 0; this.prev = { x: n.x, z: n.z, yaw: n.yaw }; }
     else { this.ex += dx; this.ez += dz; this.prev.x -= dx; this.prev.z -= dz; this.corrections = Math.max(this.corrections, d); }
     this.body = n;
   }
@@ -77,7 +79,10 @@ export class Predictor {
       this.seq++; (out ??= []).push(inp);
       if (this.body) { this.pending.push({ seq: this.seq, inp }); this.prev = { x: this.body.x, z: this.body.z, yaw: this.body.yaw }; stepBody(this.body, inp, this.guard); }
     }
-    const k = Math.exp(-dt * 9); this.ex *= k; this.ez *= k;
+    // The leftover error melts away on a critically damped spring: no sudden change of speed when a correction lands.
+    const w = 13, k = Math.exp(-w * dt), jx = this.evx + w * this.ex, jz = this.evz + w * this.ez;
+    this.ex = (this.ex + jx * dt) * k; this.ez = (this.ez + jz * dt) * k;
+    this.evx = (this.evx - w * jx * dt) * k; this.evz = (this.evz - w * jz * dt) * k;
     if (this.pending.length > 90) this.pending.splice(0, this.pending.length - 90);
     return out ? { first: this.seq - out.length + 1, inputs: out } : null;
   }

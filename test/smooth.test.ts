@@ -54,7 +54,7 @@ function simulate(lagMs: number, jitterMs: number, seconds = 40) {
   const pct = (a: number[], q: number) => +[...a].sort((x, y) => x - y)[Math.floor((a.length - 1) * q)].toFixed(3);
   return Object.fromEntries((['npc', 'human', 'own'] as const).map((k) => [k, { p99: pct(acc[k], 0.99), p999: pct(acc[k], 0.999), max: pct(acc[k], 1) }]).concat([['delay' as never, viewer.tl.delay.toFixed(3) as never], ['corr' as never, maxCorr.toFixed(3) as never]])) as unknown as Record<'npc' | 'human' | 'own', { p99: number; p999: number; max: number }>;
 }
-// Numbers are the change in on-screen speed between two frames, m/s. Walking is 2.1 m/s;
+// Numbers are the change in on-screen speed between two frames, m/s. Walking is 2.3 m/s;
 // starting or stopping within the rules changes it by about 0.2 per frame.
 for (const [name, lag, jitter] of [['good', 30, 5], ['typical', 80, 25], ['bad', 200, 90]] as const) {
   test(`motion stays smooth on a ${name} connection (${lag} ms, jitter ${jitter} ms)`, () => {

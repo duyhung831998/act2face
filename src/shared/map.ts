@@ -3,65 +3,114 @@
 export interface Box { x0: number; x1: number; z0: number; z1: number; h: number; kind: string }
 export interface Spot { x: number; z: number; yaw: number }
 
-export const HALF_W = 15;
-export const HALF_D = 11;
+export const HALF_W = 24;
+export const HALF_D = 17;
 export const RADIUS = 0.34;
+export const SHELF_H = 3.0;
+export const CEILING = 4.8;
 
 const c = (kind: string, x: number, z: number, w: number, d: number, h: number): Box =>
   ({ kind, x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2, h });
+const T = 1.1; // shelf thickness
 
-export const SHELF_Z = [-5.5, -2.7, 0.1, 2.9];
+// Every department has its own shape, its own look and one rule of its own.
+export interface Zone { id: 'meat' | 'fish' | 'taste' | 'music' | 'clothes' | 'dry' | 'tech' | 'toys' | 'fruit' | 'front'; name: string; hint: string; x0: number; x1: number; z0: number; z1: number; floor: string }
+export const ZONES: Zone[] = [
+  { id: 'meat', name: 'Quầy thịt', hint: 'Hơi lạnh mù mịt, khó nhìn từ xa', x0: -24, x1: -11, z0: -17, z1: -8.6, floor: '#e9d3d0' },
+  { id: 'fish', name: 'Quầy hải sản', hint: 'Sàn ướt: chạy là trượt ngã!', x0: -10, x1: 2, z0: -17, z1: -8.6, floor: '#bfe0ea' },
+  { id: 'taste', name: 'Quầy ăn thử', hint: 'Bàn ghế chật chội, dễ kẹt đường', x0: 3, x1: 15.6, z0: -17, z1: -8.6, floor: '#f6d2dc' },
+  { id: 'music', name: 'Phòng loa', hint: 'Chỉ có một lối ra vào', x0: 16.6, x1: 24, z0: -17, z1: -8.2, floor: '#8f9fc4' },
+  { id: 'clothes', name: 'Quần áo', hint: 'Vào phòng thử để thay bộ khác', x0: -24, x1: -12, z0: -7.6, z1: 4.6, floor: '#d9cbee' },
+  { id: 'dry', name: 'Hàng khô', hint: 'Mê cung kệ cao, khuất tầm nhìn', x0: -11, x1: 5, z0: -7.6, z1: 5.8, floor: '#f3e2c4' },
+  { id: 'tech', name: 'Điện tử', hint: 'Tường TV chiếu chỗ bảo vệ đang đứng', x0: 6, x1: 24, z0: -7.4, z1: 3, floor: '#c5cfdf' },
+  { id: 'toys', name: 'Đồ chơi', hint: 'Lội nhà bóng thì chậm, nhưng che nửa người', x0: -24, x1: -11.6, z0: 5.4, z1: 13.4, floor: '#ffe39a' },
+  { id: 'fruit', name: 'Chợ hoa quả', hint: 'Thoáng và đông khách nhất', x0: 6.6, x1: 19.6, z0: 3.8, z1: 11, floor: '#cfe6b4' },
+];
+export const zoneAt = (x: number, z: number) => ZONES.find((q) => x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1);
+/** Wet tiles: anybody running here goes flying, guard included. */
+export const WET = { x0: -8, x1: 0, z0: -15.4, z1: -9.6 };
+/** Ball pit: waist deep, slow going. */
+export const PIT = { x0: -22.4, x1: -16.4, z0: 6.9, z1: 11.5 };
+const inside = (p: { x: number; z: number }, r: { x0: number; x1: number; z0: number; z1: number }, m = 0) => p.x > r.x0 + m && p.x < r.x1 - m && p.z > r.z0 + m && p.z < r.z1 - m;
+export const inWet = (p: { x: number; z: number }) => inside(p, WET, 0.4);
+export const inPit = (p: { x: number; z: number }) => inside(p, PIT);
+
 export const BOXES: Box[] = [
-  c('chicken', -10, -10, 8, 1.2, 1.05),
-  c('seafood', 0, -10, 8, 1.2, 0.95),
-  c('sample', 10, -10, 8, 1.2, 1.0),
-  ...SHELF_Z.flatMap((z) => [c('shelf', -3.75, z, 5.5, 1.0, 1.55), c('shelf', 3.75, z, 5.5, 1.0, 1.55)]),
-  c('rack', -11.75, -5.4, 2.8, 0.7, 1.35),
-  c('rack', -11.75, -0.4, 2.8, 0.7, 1.35),
-  c('mannequin', -9.6, -3, 0.9, 0.9, 1.5),
-  c('wall', 9.6, -3.4, 0.2, 1.4, 1.25),
-  c('wall', 9.6, 0.4, 0.2, 1.4, 1.25),
-  c('wall', 12.3, -4.0, 5.6, 0.2, 1.25),
-  c('wall', 12.3, 1.0, 5.6, 0.2, 1.25),
-  c('console', 14.4, -1.5, 0.9, 2.2, 1.0),
-  c('cans', 8.4, 4.2, 1.3, 1.3, 1.6),
-  c('cashier', -4, 7.2, 1.0, 2.2, 0.95),
-  c('cashier', -0.5, 7.2, 1.0, 2.2, 0.95),
-  c('cashier', 3, 7.2, 1.0, 2.2, 0.95),
-  c('locker', -11.5, 8.6, 5, 0.9, 1.5),
+  // meat: an L-shaped counter, a chopping block and chest freezers
+  c('meat', -18.4, -16, 8.4, 1.2, 1.05), c('meat', -12.2, -14.9, 1.2, 3.4, 1.05), c('block', -20.8, -11.6, 1.9, 1.3, 0.95), c('freezer', -16.2, -11.2, 3.6, 1.3, 0.95),
+  // seafood: a horseshoe of tanks round an ice table
+  c('seafood', -4, -16, 8, 1.2, 0.95), c('tank', -8.8, -13.2, 1.1, 4.6, 1.9), c('tank', 0.8, -13.2, 1.1, 4.6, 1.9), c('ice', -4, -11.9, 2.6, 1.5, 0.95),
+  // tasting: counter and café tables
+  c('sample', 9, -16, 7, 1.2, 1.0), c('table', 5.4, -12.4, 1.2, 1.2, 0.8), c('table', 8.6, -11.2, 1.2, 1.2, 0.8), c('table', 11.8, -12.8, 1.2, 1.2, 0.8), c('table', 13.8, -10.2, 1.2, 1.2, 0.8),
+  // sound room
+  c('wall', 16.6, -15.2, 0.25, 3.6, 3.0), c('wall', 16.6, -9.8, 0.25, 3.2, 3.0), c('wall', 20.3, -8.2, 7.6, 0.25, 3.0), c('console', 22.9, -12.6, 0.95, 2.6, 1.0), c('speaker', 18.2, -16.2, 1.2, 1.0, 2.2), c('speaker', 21.2, -16.2, 1.2, 1.0, 2.2),
+  // clothes: round rails, a fitting room, a podium
+  c('round', -21.4, -5.6, 1.5, 1.5, 1.6), c('round', -17.6, -6.0, 1.5, 1.5, 1.6), c('round', -20.4, -1.6, 1.5, 1.5, 1.6), c('round', -13.9, -5.0, 1.5, 1.5, 1.6),
+  c('booth', -23, 2.0, 2, 4.4, 2.7), c('podium', -16.6, -1.8, 1.1, 1.1, 0.18), c('rail', -17.0, 3.2, 3.6, 0.8, 1.7), c('shoes', -13.0, 1.0, 0.9, 4.2, 2.0),
+  // dry goods: a crooked little maze
+  c('shelf', -7, -6.2, 6, T, SHELF_H), c('shelf', 0.6, -5.2, 5, T, SHELF_H), c('shelfz', -9.6, -1.6, T, 5.6, SHELF_H), c('shelf', -4.6, -2.6, 5, T, SHELF_H),
+  c('shelfz', 0, 0.2, T, 6.4, SHELF_H), c('shelf', -5.2, 1.2, 4.4, T, SHELF_H), c('shelf', -6.4, 4.6, 7, T, SHELF_H), c('shelfz', 3.9, -1, T, 5, SHELF_H),
+  c('cans', 2.2, 4.8, 1.5, 1.5, 1.9),
+  // electronics: a TV wall, a tower of screens, gadget tables, washing machines
+  c('tvwall', 23.5, -2.4, 0.9, 8.4, 3.0), c('tvtower', 14.2, -3.2, 1.8, 1.8, 3.2), c('gadget', 18.8, -4.8, 2.6, 1.4, 0.95), c('gadget', 19.4, 0.6, 1.5, 2.8, 0.95), c('washer', 9.4, -6.8, 5, 0.9, 1.1), c('hifi', 8.4, -1.6, 1.0, 3.6, 2.4), c('gadget', 13.2, 1.4, 3.0, 1.2, 0.95),
+  // toys: ball pit, castle of blocks, a giant bear
+  c('toys', -14.2, 7.6, 1.0, 3.6, 1.9), c('bear', -22.7, 5.4, 1.7, 1.3, 2.3), c('castle', -13.8, 11.8, 1.8, 1.8, 2.2),
+  // fruit market: a ring of stalls round a big pile
+  c('stall', 8.6, 7.2, 1.3, 3.4, 0.95), c('stall', 13.0, 4.7, 3.6, 1.3, 0.95), c('stall', 17.6, 7.0, 1.3, 3.4, 0.95), c('pile', 13.0, 8.2, 2.1, 2.1, 1.1),
+  // front of house
+  c('cashier', -8.4, 11.6, 1.0, 2.6, 0.95), c('cashier', -4.6, 12.1, 1.0, 2.6, 0.95), c('cashier', -0.8, 12.1, 1.0, 2.6, 0.95), c('cashier', 3.0, 11.6, 1.0, 2.6, 0.95),
+  c('locker', -13, 16.4, 7, 1.0, 2.1), c('desk', 22.6, 12.6, 1.1, 3.0, 0.95), c('gumball', 9.6, 16.2, 1.0, 1.0, 1.6), c('plant', 19.4, 16.2, 0.9, 0.9, 1.5), c('plant', -18.4, 16.2, 0.9, 0.9, 1.5), c('carts', 3.4, 16.1, 4.2, 1.1, 1.0), c('sofa', -4.4, 16.2, 3.0, 1.2, 0.9), c('fridge', 23.4, 9.0, 1.0, 1.8, 2.4),
 ];
 
 const N = Math.PI, E = Math.PI / 2, W = -Math.PI / 2;
-export interface Station extends Spot { name: string; doing: string }
+export interface Station extends Spot { area: string; doing: string; alarm: string; seconds: number }
+/** Mischief. The last one has no fixed place: it happens on the guard's back. */
 export const STATIONS: Station[] = [
-  { name: 'Quầy gà', doing: 'Giấu gà quay', x: -10, z: -8.95, yaw: N },
-  { name: 'Quầy hải sản', doing: 'Thả cua', x: 0, z: -8.95, yaw: N },
-  { name: 'Kệ hàng', doing: 'Đổi nhãn giá', x: 3.7, z: -0.8, yaw: 0 },
-  { name: 'Quầy ăn thử', doing: 'Ăn sạch xúc xích', x: 10, z: -8.95, yaw: N },
-  { name: 'Quầy quần áo', doing: 'Bẻ dáng ma-nơ-canh', x: -9.6, z: -2.1, yaw: N },
-  { name: 'Phòng loa', doing: 'Đổi nhạc siêu thị', x: 13.5, z: -1.5, yaw: E },
-  { name: 'Tháp lon', doing: 'Rút lon dưới đáy', x: 8.4, z: 5.3, yaw: N },
+  { area: 'Quầy thịt', doing: 'giấu gà quay vào áo', alarm: 'Mất gà quay!', seconds: 1.6, x: -18.4, z: -14.95, yaw: N },
+  { area: 'Quầy hải sản', doing: 'thả cua', alarm: 'Cua sổng ra sàn!', seconds: 4, x: -4, z: -14.95, yaw: N },
+  { area: 'Điện tử', doing: 'đổi nhãn giá', alarm: 'TV giá 0 đồng!', seconds: 4, x: 18.8, z: -3.65, yaw: N },
+  { area: 'Quầy ăn thử', doing: 'ăn sạch xúc xích', alarm: 'Hết sạch xúc xích!', seconds: 5, x: 9, z: -14.95, yaw: N },
+  { area: 'Quần áo', doing: 'khiêng ma-nơ-canh', alarm: 'Ma-nơ-canh đi xếp hàng!', seconds: 1, x: -16.6, z: -0.8, yaw: N },
+  { area: 'Phòng loa', doing: 'đổi nhạc siêu thị', alarm: 'Ai mở nhạc quẩy vậy?', seconds: 4, x: 22, z: -12.6, yaw: E },
+  { area: 'Tháp lon', doing: 'rút lon dưới đáy', alarm: 'Đổ tháp lon!', seconds: 2.6, x: 2.2, z: 6.0, yaw: N },
+  { area: 'Lưng bảo vệ', doing: 'dán giấy “Đá tôi đi”', alarm: '', seconds: 1.1, x: 0, z: 0, yaw: 0 },
 ];
-export const STATION_RANGE = 1.1;
+export const ST = { CHICKEN: 0, CRABS: 1, TAGS: 2, SAUSAGE: 3, MANNEQUIN: 4, MUSIC: 5, CANS: 6, STICKER: 7 } as const;
+export const STATION_RANGE = 1.15;
+export const CHICKEN_DROP: Spot = { x: -13, z: 15.45, yaw: 0 };
+export const MANNEQUIN_HOME = { x: -16.6, z: -1.8 };
+export const MANNEQUIN_DROP = { x: -2.7, z: 9.8, r: 1.9 };
+export const FITTING: Spot = { x: -21.6, z: 2.0, yaw: W };
+/** Staff doors: in one, out another. */
+export const DOORS: Spot[] = [{ x: -23.5, z: -9.4, yaw: W }, { x: 23.5, z: 5.6, yaw: E }, { x: -23.5, z: 14.6, yaw: W }];
+export const DESK: Spot = { x: 21.6, z: 12.6, yaw: E };
+export const EXIT = { x0: 12.2, x1: 16.8, z: 15.7, x: 14.5 };
 
-// Places where shoppers stop. Stations are included, so standing at one proves nothing.
+export const free = (x: number, z: number, r = RADIUS + 0.04) => Math.abs(x) < HALF_W - r && Math.abs(z) < HALF_D - r && BOXES.every((b) => {
+  const dx = x - Math.max(b.x0, Math.min(b.x1, x)), dz = z - Math.max(b.z0, Math.min(b.z1, z)); return dx * dx + dz * dz > r * r;
+});
+export const SALES: { name: string; x: number; z: number; spots: Spot[] }[] = [
+  { name: 'Quầy thịt', x: -18, z: -14.2, face: { x: -18, z: -16 } }, { name: 'Điện tử', x: 16.5, z: -1.6, face: { x: 14.2, z: -3.2 } }, { name: 'Chợ hoa quả', x: 13, z: 7.4, face: { x: 13, z: 8.2 } },
+].map((s) => ({ name: s.name, x: s.x, z: s.z, spots: Array.from({ length: 88 }, (_, i) => ({ x: s.x - 4 + (i % 11) * 0.8, z: s.z - 2.4 + Math.floor(i / 11) * 0.8 }))
+  .filter((p) => free(p.x, p.z)).map((p) => ({ ...p, yaw: Math.atan2(s.face.x - p.x, s.face.z - p.z) })) }));
+/** Places in line, three rows facing the tills. */
+export const QUEUE: Spot[] = [9.4, 8.3, 7.2, 6.3].flatMap((z) => Array.from({ length: 15 }, (_, i) => ({ x: 5.6 - i * 1.1, z, yaw: 0 }))).filter((p) => free(p.x, p.z));
+
+// Places where shoppers stop: along every face of everything worth looking at.
+const DULL = new Set(['wall', 'plant', 'podium', 'desk', 'speaker', 'bear', 'castle', 'booth', 'console', 'carts']);
 export const SPOTS: Spot[] = [
-  ...STATIONS.map(({ x, z, yaw }) => ({ x, z, yaw })),
-  ...[-13, -11.5, -8.3, -7].map((x) => ({ x, z: -8.95, yaw: N })),
-  ...[-3, -1.6, 1.7, 3.2].map((x) => ({ x, z: -8.95, yaw: N })),
-  ...[7, 8.5, 11.6, 13].map((x) => ({ x, z: -8.95, yaw: N })),
-  ...SHELF_Z.flatMap((z) => [-5.6, -3.8, -2, 2, 3.8, 5.6].flatMap((x) => [
-    { x, z: z - 0.92, yaw: 0 }, { x, z: z + 0.92, yaw: N },
-  ])),
-  { x: -12.5, z: -4.6, yaw: N }, { x: -11, z: -4.6, yaw: N },
-  { x: -12.5, z: -1.2, yaw: 0 }, { x: -11, z: -1.2, yaw: 0 },
-  { x: -12.4, z: 0.4, yaw: N }, { x: -11, z: 7.7, yaw: 0 }, { x: -12.8, z: 7.7, yaw: 0 },
-  { x: -3.1, z: 7, yaw: W }, { x: -3.1, z: 5.9, yaw: 0 }, { x: 0.4, z: 7, yaw: W },
-  { x: 0.4, z: 5.9, yaw: 0 }, { x: 3.9, z: 7, yaw: W }, { x: 3.9, z: 5.9, yaw: 0 },
-  { x: 7.3, z: 4.2, yaw: E }, { x: 9.5, z: 4.2, yaw: W }, { x: 11, z: 9.6, yaw: 0 },
-  { x: 12.5, z: 5.5, yaw: N }, { x: -8.5, z: 4.8, yaw: E }, { x: 6.5, z: 9.6, yaw: 0 },
+  ...STATIONS.slice(0, 7).map(({ x, z, yaw }) => ({ x, z, yaw })), { ...FITTING },
+  ...BOXES.filter((b) => !DULL.has(b.kind)).flatMap((b) => {
+    const out: Spot[] = [], w = b.x1 - b.x0, d = b.z1 - b.z0, step = b.kind === 'stall' || b.kind === 'pile' ? 1.1 : 1.75;
+    const nx = Math.max(1, Math.round(w / step)), nz = Math.max(1, Math.round(d / step));
+    if (w > 1) for (let i = 0; i < nx; i++) { const x = b.x0 + ((i + 0.5) * w) / nx; out.push({ x, z: b.z0 - 0.45, yaw: 0 }, { x, z: b.z1 + 0.45, yaw: N }); }
+    if (d > 1) for (let i = 0; i < nz; i++) { const z = b.z0 + ((i + 0.5) * d) / nz; out.push({ x: b.x0 - 0.45, z, yaw: E }, { x: b.x1 + 0.45, z, yaw: W }); }
+    return out;
+  }).filter((s) => free(s.x, s.z)),
+  { x: -15.4, z: -1.8, yaw: W }, { x: -17.8, z: -1.8, yaw: E }, { x: -19.4, z: 8.2, yaw: 0 }, { x: -21, z: 10.4, yaw: N }, { x: -17.6, z: 10.2, yaw: W }, { x: -21.4, z: 6.3, yaw: N }, { x: -15.4, z: 12.6, yaw: E },
+  { x: 14.5, z: 13.4, yaw: 0 }, { x: 19, z: 10.6, yaw: N }, { x: -11, z: 8, yaw: E }, { x: -10.8, z: 13.8, yaw: 0 }, { x: 19.2, z: -14.6, yaw: N }, { x: 15, z: -7.9, yaw: E }, { x: 6, z: 1.6, yaw: 0 },
 ];
-export const GUARD_SPAWN: Spot = { x: 11, z: 9, yaw: N };
+export const GUARD_SPAWN: Spot = { x: 18.6, z: 13, yaw: -2.2 };
 
 /** Push a circle out of walls and furniture. Mutates p. */
 export function collide(p: { x: number; z: number }, r = RADIUS) {

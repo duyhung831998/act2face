@@ -1,27 +1,39 @@
 // The whole game rule set. Runs inside the Cloudflare room, and also inside the
 // browser for practice mode. No timers and no I/O in here: call tick() at 30 Hz.
-import { collide, GUARD_SPAWN, lineClear, RADIUS, SPOTS, STATIONS, STATION_RANGE } from './map.ts';
-import { ACT, BTN_RUN, BTN_WORK, DT, IDLE_INPUT, isFrozen, MODE, RUN, setMode, stepBody, wrap, type Body, type Input } from './motion.ts';
-import { aim, Brain, pick, shopper, type Rng } from './brain.ts';
-import { decodeInputs, encodeSnap, PHASE, type ClientMsg, type EntInfo, type Look, type ServerMsg } from './protocol.ts';
+import { CHICKEN_DROP, collide, DESK, DOORS, EXIT, FITTING, GUARD_SPAWN, lineClear, MANNEQUIN_DROP, MANNEQUIN_HOME, QUEUE, RADIUS, SALES, SPOTS, ST, STATIONS, STATION_RANGE, type Spot } from './map.ts';
+import { ACT, BTN_RUN, BTN_WORK, DT, IDLE_INPUT, isFrozen, isWork, MODE, RUN, setMode, stepBody, WALK, wrap, type Body, type Input } from './motion.ts';
+import { aim, Brain, pick, pose, shopper, type Rng } from './brain.ts';
+import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg } from './protocol.ts';
 
 export const RULES = {
-  crowd: 30, maxPlayers: 5, prep: 6, play: 240, reveal: 9, workSeconds: 4, calm: 15,
+  crowd: 46, maxPlayers: 5, prep: 8, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
   quota: (actors: number) => [0, 3, 4, 5, 6][Math.min(4, actors)],
   whistles: (actors: number) => actors + 2,
-  whistleRange: 2.4, pushRange: 1.35,
+  whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 10, askTime: 1.7, npcFlub: 0.12, doorCool: 20, dressCool: 30,
+  firstEvent: 30, eventGap: 38,
 };
+/** Which animation goes with which piece of mischief. */
+const WORK_MODE = [MODE.GRAB, MODE.CRABS, MODE.TAGS, MODE.EAT, MODE.LIFT, MODE.DIAL, MODE.PULL, MODE.STICK];
 
-interface Ent extends Body { id: number; look: Look; guard: boolean; pid: number; brain: Brain; sx: number; sz: number; tx: number; tz: number }
-interface Player {
-  pid: number; token: string; name: string; score: number; bot: boolean; online: boolean; caught: boolean; guard: boolean;
-  ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean;
-  mission: number; missionAt: number; chase: Ent | null; react: number;
+interface Prompt { key: number; t: number; len: number; kind: 'ask' | 'dance' | 'star'; reply: number }
+interface Ent extends Body {
+  id: number; look: Look; guard: boolean; pid: number; brain: Brain; sx: number; sz: number; tx: number; tz: number;
+  chicken: boolean; cheeks: number; prompt: Prompt | null; sticker: boolean; star: boolean; goneT: number; dress: boolean;
 }
+interface Player {
+  pid: number; token: string; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; guard: boolean;
+  ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean; working: boolean; doorAt: number; dressAt: number;
+  mission: number; missionAt: number; chase: Ent | null; react: number; helps: boolean;
+  secret: Secret | null; stats: Stats; heat: number;
+}
+interface Secret { kind: number; text: string; other: number; n: number; done: boolean }
+interface Stats { tasks: number; pushes: number; flubs: number; near: number; wrong: number; asked: number; ran: number }
 export interface Out { json(pid: number, m: ServerMsg): void; bin(pid: number, b: ArrayBuffer): void }
 
 const BOT_NAMES = ['Máy Tèo', 'Máy Tí', 'Máy Sửu', 'Máy Dần', 'Máy Mão'];
 const PRIME = 4, MAX_QUEUE = 14;
+const newStats = (): Stats => ({ tasks: 0, pushes: 0, flubs: 0, near: 0, wrong: 0, asked: 0, ran: 0 });
+const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export class Sim {
   players: Player[] = [];
@@ -36,8 +48,17 @@ export class Sim {
   quota = 0;
   whistles = 0;
   calm = 0; // seconds until the next piece of mischief can start
+  askCool = 0;
   work = new Array(STATIONS.length).fill(0);
+  chicken = 0; // 0 on the counter, 1 up somebody's shirt, 2 delivered
+  mannequin: MannequinState = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME };
   pending: { target: Ent; t: number } | null = null;
+  alarms: { station: number; at: number; x: number; z: number }[] = [];
+  event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null as Ent | null, serial: 0 };
+  nextEvent = 0;
+  bag: number[] = [];
+  options: number[] = [];
+  chosen = -1;
   taken = new Set<number>();
   nextPid = 1;
   nextId = 1;
@@ -48,9 +69,9 @@ export class Sim {
   join(name: string, token?: string): number {
     const old = token ? this.players.find((p) => p.token === token && !p.bot) : undefined;
     if (old) {
-      old.online = true; old.queue = []; old.primed = false; old.ack = 0; old.last = IDLE_INPUT;
+      old.online = true; old.queue = []; old.primed = false; old.ack = 0; old.last = IDLE_INPUT; old.mission = -1; old.helps = false;
       this.out.json(old.pid, { t: 'you', pid: old.pid, token: old.token });
-      this.sendEnts(old); this.sendState();
+      this.sendEnts(old); this.sendState(); this.sendWorld(old); this.sendSecret(old); this.sendPick(old);
       return old.pid;
     }
     if (this.players.length >= RULES.maxPlayers) {
@@ -61,12 +82,13 @@ export class Sim {
     const p = this.addPlayer(cleanName(name) || `Khách ${this.nextPid}`, false);
     this.out.json(p.pid, { t: 'you', pid: p.pid, token: p.token });
     if (this.phase === PHASE.LOBBY) this.spawnLobby(p);
-    this.sendEnts(); this.sendState();
+    this.sendEnts(); this.sendState(); this.sendWorld(p);
     return p.pid;
   }
   private addPlayer(name: string, bot: boolean): Player {
     const p: Player = { pid: this.nextPid++, token: Array.from({ length: 4 }, () => Math.floor(this.rng() * 1e9).toString(36)).join(''), name, score: 0, bot, online: !bot,
-      caught: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, mission: -1, missionAt: 0, chase: null, react: 0 };
+      caught: false, escaped: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, doorAt: 0, dressAt: 0,
+      mission: -1, missionAt: 0, chase: null, react: 0, helps: false, secret: null, stats: newStats(), heat: 0 };
     this.players.push(p);
     return p;
   }
@@ -84,9 +106,18 @@ export class Sim {
   }
   get empty() { return !this.players.some((p) => p.online); }
   get host() { return this.players.find((p) => p.online && !p.bot); }
+  get guard() { return this.players.find((p) => p.guard); }
+  get live() { return isLive(this.phase); }
+  owner(e: Ent | null | undefined) { return e?.pid ? this.players.find((p) => p.pid === e.pid) : undefined; }
 
   message(pid: number, m: ClientMsg) {
-    if (!m || typeof m !== 'object' || this.host?.pid !== pid) return;
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'pick') {
+      const p = this.players.find((q) => q.pid === pid);
+      if (p?.caught && this.phase === PHASE.PLAY && this.chosen < 0 && (m.n === 0 || m.n === 1) && this.options.length === 2) { this.chosen = m.n; this.sendPick(); }
+      return;
+    }
+    if (this.host?.pid !== pid) return;
     if (m.t === 'bot' && this.phase === PHASE.LOBBY && this.players.length < RULES.maxPlayers) {
       const name = BOT_NAMES.find((n) => !this.players.some((p) => p.name === n))!;
       this.spawnLobby(this.addPlayer(name, true)); this.sendEnts(); this.sendState();
@@ -110,24 +141,31 @@ export class Sim {
 
   // ---- rounds ----
   private newLook(): Look {
-    const r = this.rng, n = (k: number) => Math.floor(r() * k);
-    return { skin: n(5), shirt: n(10), pants: n(5), hair: n(6), hairColor: n(5), extra: n(4) };
+    const r = this.rng, n = (k: number) => Math.floor(r() * k), hair = n(6);
+    return { skin: n(5), shirt: n(10), pants: n(5), hair, hairColor: n(5), extra: n(5), size: n(4), pattern: n(5), skirt: (hair === 1 || hair === 4) && r() < 0.7, basket: r() < 0.35 };
   }
   private spawn(at: { x: number; z: number; yaw: number }, look: Look, guard = false, pid = 0): Ent {
-    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0, brain: new Brain(Math.floor(this.rng() * 150)) };
+    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
+      chicken: false, cheeks: 0, prompt: null, sticker: false, star: false, goneT: 0, dress: false, brain: new Brain(Math.floor(this.rng() * 150)) };
     this.ents.push(e);
     return e;
   }
   private spawnLobby(p: Player) {
     if (p.ent) this.ents = this.ents.filter((e) => e !== p.ent);
-    p.ent = this.spawn({ x: 5 + this.rng() * 6, z: 7 + this.rng() * 2.5, yaw: Math.PI }, { ...this.newLook(), shirt: (p.pid * 3) % 10 }, false, p.pid);
-    p.caught = false; p.guard = false;
+    p.ent = this.spawn({ x: 10.5 + this.rng() * 7, z: 12.2 + this.rng() * 2.6, yaw: Math.PI }, { ...this.newLook(), shirt: (p.pid * 3) % 10 }, false, p.pid);
+    p.caught = p.escaped = p.guard = false; p.secret = null;
+  }
+  private resetWorld() {
+    this.ents = []; this.taken.clear(); this.pending = null; this.done = 0; this.work.fill(0); this.chicken = 0; this.alarms = [];
+    this.mannequin = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME }; this.askCool = 0; this.calm = 5;
+    this.event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null, serial: this.event.serial + 1 };
+    this.options = []; this.chosen = -1; this.nextEvent = RULES.firstEvent;
   }
   private toLobby() {
-    this.phase = PHASE.LOBBY; this.ents = []; this.nextId = 1; this.done = 0; this.taken.clear(); this.pending = null;
+    this.phase = PHASE.LOBBY; this.nextId = 1; this.resetWorld();
     this.players = this.players.filter((p) => p.bot || p.online);
     for (const p of this.players) { p.score = 0; p.ent = null; this.spawnLobby(p); }
-    this.sendEnts(); this.sendState();
+    this.sendEnts(); this.sendState(); this.sendWorld();
   }
   private startGame() {
     this.order = this.players.map((p) => p.pid);
@@ -140,11 +178,11 @@ export class Sim {
   startRound() {
     const guardPid = this.order[this.round];
     this.round++;
-    this.ents = []; this.taken.clear(); this.pending = null; this.done = 0; this.calm = 5; this.work.fill(0);
+    this.resetWorld();
     const actors = this.players.filter((p) => p.pid !== guardPid);
     this.quota = RULES.quota(actors.length); this.whistles = RULES.whistles(actors.length);
-    // A dozen outfits shared by everyone, so a shirt never identifies anybody.
-    const looks = Array.from({ length: 12 }, () => this.newLook());
+    // A dozen or so outfits shared by everyone, so a shirt never identifies anybody.
+    const looks = Array.from({ length: 14 }, () => this.newLook());
     const total = RULES.crowd + this.players.length;
     const ids = Array.from({ length: total }, (_, i) => i + 1).sort(() => this.rng() - 0.5);
     const spots = SPOTS.map((_, i) => i).sort(() => this.rng() - 0.5);
@@ -152,43 +190,70 @@ export class Sim {
     let k = 0;
     const add = (pid: number, guard: boolean) => { this.nextId = ids.pop()!; return this.spawn(guard ? GUARD_SPAWN : place(), looks[k++ % looks.length], guard, pid); };
     for (const p of this.players) {
-      p.guard = p.pid === guardPid; p.caught = false; p.queue = []; p.primed = false; p.chase = null; p.mission = -1;
-      p.missionAt = this.tickNo + 30 * (12 + this.rng() * 15);
+      p.guard = p.pid === guardPid; p.caught = p.escaped = false; p.queue = []; p.primed = false; p.chase = null; p.mission = -1; p.helps = false; p.working = false; p.doorAt = p.dressAt = 0;
+      p.missionAt = this.tickNo + 30 * (16 + this.rng() * 40); p.stats = newStats(); p.heat = 0;
       p.ent = add(p.pid, p.guard);
     }
     for (let i = 0; i < RULES.crowd; i++) add(0, false);
+    for (const p of actors) p.secret = this.deal(p, actors);
+    for (const p of this.players) if (p.guard) p.secret = null;
     this.phase = PHASE.PREP; this.time = RULES.prep;
-    this.sendEnts(); this.sendState();
+    this.sendEnts(); this.sendState(); this.sendWorld();
+    for (const p of actors) this.sendSecret(p);
+  }
+  private deal(p: Player, actors: Player[]): Secret {
+    const others = actors.filter((q) => q !== p), other = others.length ? pick(others, this.rng) : null;
+    const kinds = other ? [0, 1, 2, 3, 4] : [2, 4], kind = pick(kinds, this.rng);
+    const text = [`Dụ bảo vệ hỏi thăm ${other?.name}`, `Xô ngã ${Math.min(2, others.length + 1)} lần người cùng phe`, 'Đứng sát bảo vệ đủ 10 giây', 'Nhét gà quay cho một vị khách không liên quan', 'Có mặt ngay cạnh lúc bảo vệ bắt nhầm'][kind];
+    return { kind, text, other: other?.pid ?? 0, n: 0, done: false };
+  }
+  private advance(p: Player | undefined, kind: number, by: number, need: number) {
+    const s = p?.secret;
+    if (!p || !s || s.done || s.kind !== kind || !this.live) return;
+    s.n += by;
+    if (s.n >= need) { s.done = true; p.score += 2; this.sendSecret(p); this.sendState(); }
   }
   private endRound(winner: 'actors' | 'guard', reason: string) {
-    if (this.phase !== PHASE.PLAY) return;
+    if (!this.live) return;
     for (const p of this.players) {
       if (winner === 'guard' && p.guard) p.score += 2;
-      if (winner === 'actors' && !p.guard && !p.caught) p.score += 2;
-      if (p.ent && !p.caught && p.guard === (winner === 'guard')) setMode(p.ent, MODE.DANCE);
+      // running the guard out of whistles counts as walking free
+      if (winner === 'actors' && !p.guard && !p.caught && !p.escaped) p.score += 2;
+      if (p.ent) { p.ent.prompt = null; if (p.guard === (winner === 'guard')) setMode(p.ent, MODE.DANCE); else if (p.guard) setMode(p.ent, MODE.SCOLDED); }
     }
-    this.phase = PHASE.REVEAL; this.time = RULES.reveal; this.pending = null;
-    this.sendState();
-    this.all({ t: 'result', winner, reason });
+    this.phase = PHASE.REVEAL; this.time = RULES.reveal; this.pending = null; this.event.id = 0; this.alarms = [];
+    this.sendState(); this.sendWorld();
+    this.all({ t: 'result', winner, reason, awards: this.awards() });
+  }
+  private awards(): Award[] {
+    const out: Award[] = [], A = this.players.filter((p) => !p.guard), g = this.guard;
+    const best = (f: (s: Stats) => number, min: number, title: string, detail: (n: number) => string) => {
+      const p = [...A].sort((a, b) => f(b.stats) - f(a.stats))[0];
+      if (p && f(p.stats) >= min && !out.some((o) => o.name === p.name)) out.push({ name: p.name, title, detail: detail(f(p.stats)) });
+    };
+    if (g && g.stats.wrong) out.push({ name: g.name, title: 'Bắt oan nhiều nhất', detail: `${g.stats.wrong} vị khách vô tội` });
+    best((s) => s.flubs, 1, 'Diễn viên gỗ', (n) => `diễn hỏng ${n} lần`);
+    best((s) => s.near, 8, 'Diễn sâu nhất', (n) => `${Math.round(n)} giây ngay sát bảo vệ`);
+    best((s) => s.pushes, 2, 'Đô vật siêu thị', (n) => `xô ngã ${n} người`);
+    best((s) => s.tasks, 2, 'Trùm phá phách', (n) => `${n} việc xấu`);
+    best((s) => s.ran, 12, 'Vội đi đâu thế', (n) => `chạy ${Math.round(n)} giây`);
+    return out.slice(0, 3);
+  }
+  private startEscape() {
+    this.phase = PHASE.ESCAPE; this.time = RULES.escape; this.event.id = 0; this.clearPrompts();
+    // Plenty of ordinary shoppers head home at the same time.
+    for (const e of this.ents) if (!e.pid && this.rng() < 0.62) { e.brain.leaving = true; e.brain.stop(Math.floor(this.rng() * 30 * 26)); }
+    for (const p of this.players) p.mission = -1;
+    this.sendState(); this.all({ t: 'fx', kind: 'open', x: EXIT.x, z: EXIT.z });
   }
 
   // ---- one step of the world ----
   tick() {
     this.tickNo++;
-    if (this.phase !== PHASE.LOBBY && this.phase !== PHASE.FINAL) {
-      this.time -= DT;
-      if (this.phase === PHASE.PLAY) this.calm = Math.max(0, this.calm - DT);
-      if (this.time <= 0) {
-        if (this.phase === PHASE.PREP) { this.phase = PHASE.PLAY; this.time = RULES.play; this.sendEnts(); this.sendState(); this.all({ t: 'fx', kind: 'bell', x: 0, z: 0 }); }
-        else if (this.phase === PHASE.PLAY) this.endRound('guard', 'Hết giờ mà phe Diễn chưa phá đủ');
-        else if (this.phase === PHASE.REVEAL) {
-          while (this.round < this.order.length && !this.players.some((p) => p.pid === this.order[this.round])) this.round++;
-          if (this.round < this.order.length) this.startRound(); else { this.phase = PHASE.FINAL; this.sendState(); }
-        }
-      }
-    }
+    if (this.phase !== PHASE.LOBBY && this.phase !== PHASE.FINAL) this.clock();
     for (const e of [...this.ents]) {
-      const p = e.pid ? this.players.find((q) => q.pid === e.pid) : undefined;
+      if (e.goneT > 0) { if (--e.goneT === 0) this.leaveDoor(e); continue; }
+      const p = this.owner(e);
       let n = 1;
       if (p?.online) {
         if (!p.primed && p.queue.length >= PRIME) p.primed = true;
@@ -197,44 +262,230 @@ export class Sim {
       for (; n > 0; n--) this.stepEnt(e, this.nextInput(e, p), p);
     }
     this.separate();
+    if (this.live) { this.haul(); this.exits(); }
     if (this.pending && --this.pending.t <= 0) this.resolveWhistle();
     if (this.tickNo % 2 === 0) for (const p of this.players) if (p.online) this.out.bin(p.pid, this.snapshot(p));
   }
+  private clock() {
+    this.time -= DT;
+    if (this.live) {
+      this.calm = Math.max(0, this.calm - DT); this.askCool = Math.max(0, this.askCool - DT);
+      while (this.alarms.length && this.alarms[0].at <= this.tickNo) {
+        const a = this.alarms.shift()!, g = this.guard;
+        if (g?.online) this.out.json(g.pid, { t: 'fx', kind: 'alarm', x: a.x, z: a.z, n: a.station });
+        if (g) g.missionAt = a.station; // a guard bot goes to look
+        if (g?.ent && (g.bot || !g.online) && !g.chase) { const s = a.station === ST.CHICKEN ? STATIONS[0] : a; g.ent.brain.go(g.ent, { x: s.x + (this.rng() - 0.5) * 3, z: s.z + 1.2, yaw: this.rng() * 6 }, true); }
+      }
+      const g = this.guard?.ent;
+      if (g) for (const p of this.players) if (p.ent && !p.guard) {
+        p.heat = Math.max(0, p.heat - DT / 28);
+        if (dist(p.ent, g) < 2.2) { p.stats.near += DT; this.advance(p, 2, DT, 10); }
+        if (Math.hypot(p.ent.vx, p.ent.vz) > 3.2) p.stats.ran += DT;
+      }
+    }
+    if (this.phase === PHASE.PLAY) this.runEvents();
+    if (this.time > 0) return;
+    if (this.phase === PHASE.PREP) {
+      this.phase = PHASE.PLAY; this.time = RULES.play; this.dealOptions();
+      this.sendEnts(); this.sendState(); this.all({ t: 'fx', kind: 'bell', x: 0, z: 0 });
+    } else if (this.phase === PHASE.PLAY) this.endRound('guard', 'Hết giờ mà phe Diễn chưa phá đủ');
+    else if (this.phase === PHASE.ESCAPE) this.finishEscape();
+    else if (this.phase === PHASE.REVEAL) {
+      while (this.round < this.order.length && !this.players.some((p) => p.pid === this.order[this.round])) this.round++;
+      if (this.round < this.order.length) this.startRound(); else { this.phase = PHASE.FINAL; this.sendState(); }
+    }
+  }
+  private finishEscape() {
+    const n = this.players.filter((p) => p.escaped).length;
+    if (n) {
+      for (const p of this.players) if (!p.guard && !p.escaped) p.caught = true; // locked in: no bonus
+      this.endRound('actors', n === 1 ? '1 người đã lọt ra ngoài' : `${n} người đã lọt ra ngoài`);
+    } else this.endRound('guard', 'Cửa đóng lại mà không ai kịp thoát');
+  }
   private nextInput(e: Ent, p?: Player): Input {
-    if (this.phase === PHASE.REVEAL && (!p || p.caught)) return IDLE_INPUT;
-    if (!p) return shopper(e.brain, e, this.taken, this.rng);
+    if (this.phase === PHASE.REVEAL && (!p || p.caught || e.guard)) return IDLE_INPUT;
+    if (!p) return this.npc(e);
     if (!p.online) return this.bot(p, e);
     if (!p.primed) return IDLE_INPUT;
     const q = p.queue.shift();
     if (q) { p.ack = q.seq; p.last = q.inp; } else return { ...p.last, act: 0 }; // starved: keep going the same way
-    return this.phase === PHASE.PREP && p.guard ? IDLE_INPUT : q.inp;
+    if (this.phase === PHASE.PREP && p.guard) return IDLE_INPUT;
+    // dance-on-demand belongs to the lobby and the victory lap; asking has a cooldown
+    if (q.inp.act === ACT.DANCE && this.live) return { ...q.inp, act: 0 };
+    if (q.inp.act === ACT.ASK && (this.askCool > 0 || this.phase !== PHASE.PLAY && this.phase !== PHASE.ESCAPE)) return { ...q.inp, act: 0 };
+    return q.inp;
   }
   private stepEnt(e: Ent, inp: Input, p?: Player) {
     const before = e.mode;
     stepBody(e, inp, e.guard);
-    if (e.mode === MODE.PUSH && e.modeT === 19) this.push(e); // the shove lands after a short wind-up
+    if (e.cheeks > 0) e.cheeks = Math.max(0, e.cheeks - DT / 9);
+    if (e.mode === MODE.PUSH && e.modeT === 19) this.push(e, p); // the shove lands after a short wind-up
     if (e.mode === MODE.WHISTLE && before !== MODE.WHISTLE) this.whistle(e);
-    if (!p || p.guard || this.phase !== PHASE.PLAY) return;
-    const s = (inp.btn & BTN_WORK) && !isFrozen(e.mode) && Math.hypot(e.vx, e.vz) < 0.3 && this.calm <= 0 ? this.stationNear(e) : -1;
-    if (s >= 0) {
-      e.mode = MODE.WORK;
-      this.work[s] += DT / RULES.workSeconds;
-      if (this.work[s] >= 1) {
-        this.done |= 1 << s; p.score++; e.mode = MODE.FREE; this.calm = RULES.calm;
-        this.all({ t: 'fx', kind: 'done', x: STATIONS[s].x, z: STATIONS[s].z, text: String(s) });
-        this.sendState();
-        if (this.doneCount >= this.quota) this.endRound('actors', 'Phe Diễn đã phá đủ chỉ tiêu');
-      }
-    } else if (e.mode === MODE.WORK) e.mode = MODE.FREE;
+    if (e.mode === MODE.ASK && before !== MODE.ASK) this.ask(e);
+    if (e.mode === MODE.ASKED && this.guard?.ent) e.yaw = wrap(e.yaw + wrap(Math.atan2(this.guard.ent.x - e.x, this.guard.ent.z - e.z) - e.yaw) * 0.2);
+    if (e.prompt) this.prompt(e, inp, p);
+    if (e.guard && inp.act === ACT.WATCH && !isFrozen(e.mode) && dist(e, DESK) < 1.5) { setMode(e, MODE.WATCH); e.yaw = DESK.yaw; }
+    // holding still during "freeze" is what everybody else does
+    if (p && this.event.id === EV.FREEZE && !this.event.warn && e.mode === MODE.FREE && !inp.mx && !inp.mz && !e.guard) e.mode = MODE.STATUE;
+    else if (e.mode === MODE.STATUE && (this.event.id !== EV.FREEZE || this.event.warn)) e.mode = MODE.FREE;
+    if (p && !p.guard && this.live) this.mischief(p, e, inp);
   }
+
+  // ---- mischief ----
   get doneCount() { let n = 0; for (let i = 0; i < STATIONS.length; i++) n += (this.done >> i) & 1; return n; }
-  private stationNear(e: Body) {
-    return STATIONS.findIndex((s, i) => !((this.done >> i) & 1) && Math.hypot(s.x - e.x, s.z - e.z) < STATION_RANGE);
+  private isDone(i: number) { return ((this.done >> i) & 1) === 1; }
+  /** What E does here and now: a station index, or one of the PROMPT codes. */
+  private option(p: Player, e: Ent): number {
+    if (e.load === 2) return -1;
+    if (e.chicken) { if (dist(e, CHICKEN_DROP) < STATION_RANGE + 0.3) return PROMPT.DROP; }
+    if (this.phase === PHASE.PLAY) {
+      const g = this.guard?.ent;
+      if (g && !this.isDone(ST.STICKER) && dist(e, g) < 1.3 && Math.abs(wrap(Math.atan2(e.x - g.x, e.z - g.z) - g.yaw)) > 1.9) return ST.STICKER;
+      const m = this.mannequin;
+      if (!this.isDone(ST.MANNEQUIN) && m.s !== 'carry' && dist(e, m) < 1.5) return ST.MANNEQUIN;
+      for (let i = 0; i < 7; i++) {
+        if (i === ST.MANNEQUIN || this.isDone(i) || (i === ST.CHICKEN && this.chicken)) continue;
+        if (dist(e, STATIONS[i]) < STATION_RANGE) return i;
+      }
+    }
+    if (this.tickNo >= p.doorAt && !e.chicken && DOORS.some((d) => dist(e, d) < 1.0)) return PROMPT.DOOR;
+    if (this.tickNo >= p.dressAt && dist(e, FITTING) < 1.0) return PROMPT.DRESS;
+    return -1;
   }
+  private mischief(p: Player, e: Ent, inp: Input) {
+    const press = (inp.btn & BTN_WORK) !== 0, edge = press && !p.working;
+    p.working = press;
+    if (inp.act === ACT.PASS && !isFrozen(e.mode)) this.pass(p, e);
+    const still = !isFrozen(e.mode) && Math.hypot(e.vx, e.vz) < 0.35;
+    const o = press && still ? this.option(p, e) : -1;
+    if (o === PROMPT.DOOR) { if (edge) this.enterDoor(p, e); return; }
+    if (o === PROMPT.DRESS) { if (edge) { p.dressAt = this.tickNo + RULES.dressCool * 30; this.changeClothes(e); } return; }
+    if (o === PROMPT.DROP) {
+      e.mode = MODE.STASH; this.work[0] += DT / 1.2;
+      if (this.work[0] >= 1) { e.chicken = false; e.load = 0; this.chicken = 2; this.finish(ST.CHICKEN, p, e); this.sendWorld(); }
+      return;
+    }
+    const need = o >= 0 && o < 8 ? o : -1;
+    if (need < 0 || (this.calm > 0 && need !== ST.MANNEQUIN)) {
+      if (isWork(e.mode)) e.mode = MODE.FREE;
+      if (e.chicken || this.chicken === 0) { if (!this.someoneAt(ST.CHICKEN)) this.work[0] = 0; }
+      return;
+    }
+    e.mode = WORK_MODE[need];
+    if (need === ST.MANNEQUIN) { this.tryLift(); return; }
+    this.work[need] += DT / STATIONS[need].seconds;
+    if (need === ST.SAUSAGE) e.cheeks = Math.min(1, e.cheeks + DT / 2.6);
+    if (this.work[need] < 1) return;
+    e.mode = MODE.FREE;
+    if (need === ST.CHICKEN) { this.work[0] = 0; this.chicken = 1; e.chicken = true; e.load = 1; this.sendWorld(); return; }
+    if (need === ST.STICKER && this.guard?.ent) this.guard.ent.sticker = true;
+    if (need === ST.CRABS) for (const n of this.ents) if (!n.pid && dist(n, STATIONS[1]) < 7) this.scare(n, STATIONS[1]);
+    if (need === ST.CANS) for (const n of this.ents) if (!n.pid && dist(n, STATIONS[6]) < 5) this.scare(n, STATIONS[6]);
+    this.finish(need, p, e);
+  }
+  private someoneAt(i: number) { return this.ents.some((n) => n.mode === WORK_MODE[i] || n.mode === MODE.STASH); }
+  private scare(n: Ent, from: { x: number; z: number }) {
+    const far = SPOTS.filter((s) => { const d = dist(s, from); return d > 7 && d < 16; });
+    this.taken.delete(n.brain.spot); n.brain.go(n, pick(far, this.rng), true);
+  }
+  private finish(i: number, p: Player, e: Ent) {
+    this.done |= 1 << i; p.score++; p.stats.tasks++; p.heat = 1; this.calm = RULES.calm;
+    const g = this.guard;
+    for (const q of this.players) if (q.online && q !== g) this.out.json(q.pid, { t: 'fx', kind: 'done', x: e.x, z: e.z, n: i });
+    if (i !== ST.STICKER) {
+      // the noise carries straight away; the full report reaches the guard a little later
+      if (g?.online) this.out.json(g.pid, { t: 'fx', kind: 'noise', x: e.x, z: e.z, n: i });
+      this.alarms.push({ station: i, at: this.tickNo + Math.round(RULES.alarmDelay * 30), x: i === ST.CHICKEN ? STATIONS[0].x : e.x, z: i === ST.CHICKEN ? STATIONS[0].z : e.z });
+    }
+    this.sendState();
+    if (this.doneCount >= this.quota) this.startEscape();
+  }
+  private pass(p: Player, e: Ent) {
+    if (e.load === 2) return;
+    const o = this.inFront(e, RULES.passRange, (q) => !q.guard && !isFrozen(q.mode) && q.load !== 2 && (e.chicken ? !q.chicken : q.chicken));
+    if (!o) return;
+    const from = e.chicken ? e : o, to = e.chicken ? o : e;
+    from.chicken = false; from.load = 0; to.chicken = true; to.load = 1; this.work[0] = 0;
+    setMode(from, MODE.GIVE); setMode(to, MODE.TAKE);
+    from.yaw = Math.atan2(to.x - from.x, to.z - from.z); to.yaw = wrap(from.yaw + Math.PI);
+    if (!to.pid) this.advance(p, 3, 1, 1);
+    this.all({ t: 'fx', kind: 'pass', x: from.x, z: from.z, a: from.id, b: to.id });
+  }
+  private dropChicken(e: Ent) { if (e.chicken) { e.chicken = false; e.load = 0; this.chicken = 0; this.work[0] = 0; this.sendWorld(); } }
+  private enterDoor(p: Player, e: Ent) {
+    p.doorAt = this.tickNo + RULES.doorCool * 30;
+    const d = DOORS.reduce((a, b) => (dist(b, e) < dist(a, e) ? b : a));
+    e.yaw = d.yaw; e.vx = e.vz = 0; setMode(e, MODE.DOOR); e.goneT = 44;
+    this.all({ t: 'fx', kind: 'door', x: d.x, z: d.z });
+  }
+  /** Fitting room: in with one outfit, out with another. Ordinary shoppers do it too. */
+  private changeClothes(e: Ent) {
+    e.yaw = FITTING.yaw; e.vx = e.vz = 0; setMode(e, MODE.DOOR); e.goneT = 44; e.dress = true;
+    this.all({ t: 'fx', kind: 'dress', x: FITTING.x, z: FITTING.z });
+  }
+  private leaveDoor(e: Ent) {
+    if (e.dress) {
+      e.dress = false; e.yaw = wrap(FITTING.yaw + Math.PI); e.mode = MODE.FREE; e.modeT = 0;
+      const looks = this.ents.filter((n) => n.look !== e.look), next = looks.length ? pick(looks, this.rng).look : e.look;
+      e.look = { ...next }; const p = this.owner(e); if (p) p.heat = 0;
+      this.sendEnts(); return;
+    }
+    const i = DOORS.reduce((a, d, k) => (dist(d, e) < dist(DOORS[a], e) ? k : a), 0), d = DOORS[(i + 1 + Math.floor(this.rng() * (DOORS.length - 1))) % DOORS.length];
+    e.x = d.x - Math.sin(d.yaw) * 0.2; e.z = d.z; e.yaw = wrap(d.yaw + Math.PI); e.mode = MODE.FREE; e.modeT = 0; e.vx = e.vz = 0;
+    this.all({ t: 'fx', kind: 'door', x: d.x, z: d.z });
+  }
+
+  // ---- the mannequin: two people, one stiff "customer" ----
+  private tryLift() {
+    const m = this.mannequin, hands = this.ents.filter((n) => n.mode === MODE.LIFT && n.pid && !n.chicken);
+    if (hands.length < 2 || this.calm > 0) return;
+    const [a, b] = hands;
+    m.s = 'carry'; m.a = a.id; m.b = b.id;
+    for (const h of [a, b]) { h.load = 2; h.mode = MODE.FREE; }
+    this.sendWorld();
+  }
+  private letGo() {
+    const m = this.mannequin;
+    for (const n of this.ents) if (n.load === 2) n.load = 0;
+    m.s = 'down'; m.a = m.b = 0; collide(m, 0.45); this.sendWorld();
+  }
+  private haul() {
+    const m = this.mannequin;
+    if (m.s !== 'carry') return;
+    const a = this.ents.find((n) => n.id === m.a), b = this.ents.find((n) => n.id === m.b);
+    const ok = (n?: Ent) => n && n.goneT === 0 && ![MODE.FALL, MODE.CAUGHT, MODE.ASKED, MODE.DOOR].includes(n.mode as never);
+    if (!a || !b || !ok(a) || !ok(b) || dist(a, b) > 3.0) return this.letGo();
+    m.x = (a.x + b.x) / 2; m.z = (a.z + b.z) / 2;
+    // a stretchy grip keeps the pair together
+    const d = dist(a, b), pull = d > 1.5 ? (d - 1.5) * 1.6 : d < 1.0 ? (d - 1.0) * 2 : 0;
+    if (pull && d > 0.01) { const ux = (b.x - a.x) / d, uz = (b.z - a.z) / d; a.sx += ux * pull * 0.22; a.sz += uz * pull * 0.22; b.sx -= ux * pull * 0.22; b.sz -= uz * pull * 0.22; }
+    if (dist(m, MANNEQUIN_DROP) < MANNEQUIN_DROP.r) {
+      const pa = this.owner(a), pb = this.owner(b);
+      a.load = b.load = 0; m.s = 'done'; m.x = MANNEQUIN_DROP.x; m.z = MANNEQUIN_DROP.z; m.a = m.b = 0; this.sendWorld();
+      if (pb) { pb.score++; pb.stats.tasks++; }
+      if (pa) this.finish(ST.MANNEQUIN, pa, a);
+    }
+  }
+  /** Shoppers and actors walking out while the doors are open. */
+  private exits() {
+    if (this.phase !== PHASE.ESCAPE) return;
+    for (const e of [...this.ents]) {
+      if (e.guard || e.z < EXIT.z || e.x < EXIT.x0 || e.x > EXIT.x1 || isFrozen(e.mode)) continue;
+      const p = this.owner(e);
+      if (!p && !e.brain.leaving) continue;
+      this.ents = this.ents.filter((n) => n !== e);
+      if (!p) continue;
+      p.escaped = true; p.ent = null; p.score += 2; e.pid = 0;
+      this.all({ t: 'fx', kind: 'escape', x: e.x, z: e.z, text: p.name }); this.sendEnts(); this.sendState();
+      if (this.players.every((q) => q.guard || q.caught || q.escaped)) return this.finishEscape();
+    }
+  }
+
+  // ---- people in each other's faces ----
   private inFront(e: Ent, range: number, ok: (o: Ent) => boolean): Ent | null {
     let best: Ent | null = null, bs = 1e9;
     for (const o of this.ents) {
-      if (o === e || !ok(o)) continue;
+      if (o === e || o.goneT > 0 || !ok(o)) continue;
       const dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz);
       if (d > range) continue;
       const off = Math.abs(wrap(Math.atan2(dx, dz) - e.yaw));
@@ -244,42 +495,70 @@ export class Sim {
     }
     return best;
   }
-  private push(e: Ent) {
-    this.all({ t: 'fx', kind: 'push', x: e.x, z: e.z });
-    const o = this.inFront(e, RULES.pushRange, (o) => !o.guard && o.mode !== MODE.FALL && o.mode !== MODE.CAUGHT);
+  private push(e: Ent, p?: Player) {
+    const o = this.inFront(e, RULES.pushRange, (o) => (!o.guard || o.sticker) && o.mode !== MODE.FALL && o.mode !== MODE.CAUGHT);
+    this.all({ t: 'fx', kind: 'push', x: e.x, z: e.z, n: o ? 1 : 0 });
     if (!o) return;
     const a = Math.atan2(o.x - e.x, o.z - e.z);
-    setMode(o, MODE.FALL);
+    o.prompt = null; setMode(o, MODE.FALL);
     o.vx = Math.sin(a) * 4.6; o.vz = Math.cos(a) * 4.6; o.yaw = a; // falls flat on the face, away from the pusher
+    if (p && this.live) { p.stats.pushes++; if (o.pid) this.advance(p, 1, 1, Math.min(2, this.players.length - 1)); }
   }
+  private ask(g: Ent) {
+    const o = this.inFront(g, RULES.askRange, (o) => !isFrozen(o.mode));
+    if (!o || !this.live) return;
+    this.askCool = RULES.askCool;
+    const key = 1 + Math.floor(this.rng() * 4), p = this.owner(o);
+    setMode(o, MODE.ASKED);
+    o.prompt = { key, t: RULES.askTime, len: RULES.askTime, kind: 'ask', reply: this.replyAt(p) };
+    if (p) { p.stats.asked++; for (const q of this.players) if (q.secret?.other === p.pid) this.advance(q, 0, 1, 1); }
+    this.all({ t: 'fx', kind: 'ask', x: g.x, z: g.z, a: g.id, b: o.id, n: key });
+  }
+  /** When a computer-run character will answer, as time left on the prompt. People answer for themselves. */
+  private replyAt(p?: Player) { return p?.online ? -1 : 0.25 + this.rng() * 0.95; }
+  private prompt(e: Ent, inp: Input, p?: Player) {
+    const q = e.prompt!, n = inp.act - ACT.REPLY;
+    q.t -= DT;
+    let answer = 0;
+    if (q.reply >= 0) { if (q.t <= q.reply) answer = this.rng() < RULES.npcFlub ? -1 : q.key; }
+    else if (n >= 1 && n <= 4) answer = n === q.key ? q.key : -1;
+    if (!answer && q.t <= 0) answer = q.kind === 'dance' ? 9 : -1; // sitting a step out is only suspicious
+    if (!answer) return;
+    e.prompt = null;
+    if (answer === 9) { if (p) p.stats.flubs++; return; }
+    if (e.mode !== MODE.ASKED && isFrozen(e.mode) && q.kind === 'ask') return;
+    if (answer < 0 && p) p.stats.flubs++;
+    setMode(e, answer < 0 ? MODE.FLUB : q.kind === 'dance' ? MODE.STEP1 + answer - 1 : MODE.WAVE + answer - 1);
+    if (q.kind === 'ask') this.all({ t: 'fx', kind: 'reply', x: e.x, z: e.z, b: e.id, n: answer < 0 ? 0 : answer });
+  }
+  private clearPrompts() { for (const e of this.ents) { if (e.mode === MODE.ASKED) { e.mode = MODE.FREE; e.modeT = 0; } e.prompt = null; e.star = false; } }
   private suspect(g: Ent) { return this.inFront(g, RULES.whistleRange, (o) => o.mode !== MODE.CAUGHT); }
   private whistle(g: Ent) {
     this.all({ t: 'fx', kind: 'whistle', x: g.x, z: g.z });
-    if (this.phase !== PHASE.PLAY || this.pending || this.whistles <= 0) return;
+    if (!this.live || this.pending || this.whistles <= 0) return;
     const o = this.suspect(g);
     if (!o) return; // blowing at thin air costs nothing
     this.whistles--;
-    setMode(o, MODE.CAUGHT);
+    o.prompt = null; setMode(o, MODE.CAUGHT);
     this.pending = { target: o, t: 26 };
   }
   private resolveWhistle() {
     const { target: o } = this.pending!;
     this.pending = null;
-    const gp = this.players.find((p) => p.guard), p = this.players.find((q) => q.pid === o.pid && o.pid > 0);
+    const gp = this.guard, p = this.owner(o);
     if (p && !p.guard) {
       p.caught = true; p.ent = null; if (gp) gp.score += 2;
-      o.pid = 0;
+      this.dropChicken(o); o.pid = 0;
       this.ents = this.ents.filter((e) => e !== o);
       this.all({ t: 'fx', kind: 'caught', x: o.x, z: o.z, text: p.name });
-      this.sendEnts(); this.sendState();
-      if (this.players.every((q) => q.guard || q.caught)) return this.endRound('guard', 'Cả phe Diễn đã bị tóm');
+      this.sendEnts(); this.sendState(); this.sendPick(p);
+      if (this.players.every((q) => q.guard || q.caught || q.escaped)) return this.players.some((q) => q.escaped) ? this.finishEscape() : this.endRound('guard', 'Cả phe Diễn đã bị tóm');
     } else {
-      setMode(o, MODE.ANGRY); o.brain.path = []; o.brain.wait = 100;
-      if (gp?.ent) {
-        setMode(gp.ent, MODE.SCOLDED);
-        o.yaw = Math.atan2(gp.ent.x - o.x, gp.ent.z - o.z);
-      }
-      this.all({ t: 'fx', kind: 'scold', x: o.x, z: o.z });
+      setMode(o, MODE.ANGRY); o.brain.stop(100);
+      if (gp) gp.stats.wrong++;
+      for (const q of this.players) if (q.ent && !q.guard && dist(q.ent, o) < 4) this.advance(q, 4, 1, 1);
+      if (gp?.ent) { setMode(gp.ent, MODE.SCOLDED); o.yaw = Math.atan2(gp.ent.x - o.x, gp.ent.z - o.z); }
+      this.all({ t: 'fx', kind: 'scold', x: o.x, z: o.z, b: o.id });
     }
     if (this.whistles <= 0) this.endRound('actors', 'Bảo vệ hết còi, bị đuổi việc');
   }
@@ -289,7 +568,7 @@ export class Sim {
     for (const e of E) { e.tx = 0; e.tz = 0; }
     for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
       const a = E[i], b = E[j], dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
-      if (d2 >= min * min || d2 < 1e-6) continue;
+      if (d2 >= min * min || d2 < 1e-6 || a.goneT || b.goneT) continue;
       const d = Math.sqrt(d2), k = ((min - d) / d) * 3.2;
       a.tx -= dx * k; a.tz -= dz * k; b.tx += dx * k; b.tz += dz * k;
     }
@@ -300,53 +579,210 @@ export class Sim {
     }
   }
 
+  // ---- loudspeaker events ----
+  private draw(): number {
+    if (!this.bag.length) this.bag = [1, 2, 3, 4, 5, 6].sort(() => this.rng() - 0.5);
+    return this.bag.pop()!;
+  }
+  private dealOptions() {
+    const a = this.draw(); let b = this.draw();
+    if (b === a) b = this.draw();
+    this.options = [a, b === a ? (a % 6) + 1 : b]; this.chosen = -1; this.sendPick();
+  }
+  private runEvents() {
+    const ev = this.event;
+    if (!ev.id) {
+      this.nextEvent -= DT;
+      if (this.nextEvent <= 0 && this.time > 18) {
+        const i = this.chosen >= 0 ? this.chosen : 0;
+        const rest = this.options[1 - i]; if (rest) this.bag.unshift(rest);
+        this.beginEvent(this.options[i] ?? this.draw()); this.dealOptions();
+      }
+      return;
+    }
+    ev.t -= DT;
+    if (ev.warn) { if (ev.t <= 0) { ev.warn = false; ev.t = EVENTS[ev.id].seconds; ev.step = -1; } return; }
+    if (ev.id === EV.DANCE) {
+      const s = Math.floor((EVENTS[1].seconds - ev.t) / 1.6);
+      if (s !== ev.step && s < 4) { ev.step = s; const key = 1 + Math.floor(this.rng() * 4); for (const e of this.ents) if (!e.guard && !isFrozen(e.mode) && !e.goneT) e.prompt = { key, t: 1.15, len: 1.15, kind: 'dance', reply: this.replyAt(this.owner(e)) }; }
+    } else if (ev.id === EV.STAR) {
+      const el = EVENTS[6].seconds - ev.t, s = Math.floor((el - 3.4) / 2.3), star = ev.star;
+      if (star && this.ents.includes(star)) {
+        ev.x = star.x; ev.z = star.z;
+        if (s >= 0 && s < 3 && s !== ev.step) { ev.step = s; if (!isFrozen(star.mode)) star.prompt = { key: 1 + Math.floor(this.rng() * 4), t: 1.7, len: 1.7, kind: 'star', reply: this.replyAt(this.owner(star)) }; }
+      }
+    }
+    if (ev.t <= 0) {
+      ev.id = 0; this.nextEvent = RULES.eventGap - 14 + this.rng() * 8; this.clearPrompts();
+      for (const e of this.ents) if (e.brain.duty) { e.brain.stop(Math.floor(this.rng() * 80)); }
+    }
+  }
+  beginEvent(id: number) {
+    const ev = this.event, r = this.rng;
+    Object.assign(ev, { id, warn: true, t: EV_WARN, step: -1, star: null, x: 0, z: 0 }); ev.serial++;
+    if (id === EV.SALE) { ev.sale = Math.floor(r() * SALES.length); ev.x = SALES[ev.sale].x; ev.z = SALES[ev.sale].z; }
+    if (id === EV.STAR) {
+      const humans = this.players.filter((p) => p.ent && !p.guard).map((p) => p.ent!), crowd = this.ents.filter((e) => !e.pid && !isFrozen(e.mode));
+      ev.star = r() < 0.45 && humans.length ? pick(humans, r) : pick(crowd, r);
+      ev.star.star = true; ev.x = ev.star.x; ev.z = ev.star.z;
+    }
+    this.all({ t: 'event', id, at: ev.sale, x: ev.x, z: ev.z });
+  }
+  /** What an ordinary shopper does, loudspeaker included. */
+  private npc(e: Ent): Input {
+    const ev = this.event, r = this.rng, br = e.brain;
+    if (isFrozen(e.mode)) return IDLE_INPUT;
+    const g = this.guard?.ent;
+    if (g?.sticker && this.live && g.mode !== MODE.FALL && dist(e, g) < 1.15 && r() < 0.035) { // well, the sign says so
+      const a = Math.atan2(g.x - e.x, g.z - e.z);
+      return Math.abs(wrap(a - e.yaw)) < 0.7 ? aim(0, 0, 0, ACT.PUSH) : aim(Math.sin(a), Math.cos(a), 0);
+    }
+    if (this.phase === PHASE.ESCAPE && br.leaving) {
+      if (br.wait > 0) { br.wait--; return IDLE_INPUT; }
+      if (!br.goal || br.arrived) br.go(e, { x: EXIT.x0 + 0.6 + r() * (EXIT.x1 - EXIT.x0 - 1.2), z: 16.4, yaw: 0 }, r() < 0.12);
+      return br.follow(e);
+    }
+    if (br.arrived && br.wait === 45 && dist(e, FITTING) < 0.7 && r() < 0.6 && !this.ents.some((n) => n.dress)) { this.changeClothes(e); return IDLE_INPUT; }
+    if (!ev.id || this.phase !== PHASE.PLAY) return shopper(br, e, this.taken, r);
+    const go = (to: Spot, run: boolean) => { br.go(e, to, run); br.duty = ev.serial; };
+    if (ev.id === EV.QUEUE) {
+      if (br.duty !== ev.serial) {
+        const used = new Set(this.ents.filter((n) => n !== e && n.brain.duty === ev.serial && n.brain.goal).map((n) => n.brain.spot));
+        let best = -1, bd = 1e9;
+        QUEUE.forEach((q, i) => { const d = dist(q, e) + i * 0.02; if (!used.has(1000 + i) && d < bd) { bd = d; best = i; } });
+        this.taken.delete(br.spot); br.spot = 1000 + best; go(QUEUE[best], bd > 13);
+      }
+      const i = br.follow(e); return br.arrived ? IDLE_INPUT : i;
+    }
+    if (ev.id === EV.SALE) {
+      if (br.duty !== ev.serial) {
+        if (r() < 0.3) { br.duty = ev.serial; br.leaving = false; br.wait = 0; } else go({ ...pick(SALES[ev.sale].spots, r) }, true);
+        if (br.duty && !br.path.length) return shopper(br, e, this.taken, r);
+      }
+      if (br.run && br.goal && !br.arrived) return br.follow(e);
+      return r() < 0.01 ? pose(1) : br.goal && br.arrived ? IDLE_INPUT : shopper(br, e, this.taken, r);
+    }
+    if (ev.id === EV.STAR && ev.star && e !== ev.star) {
+      if (br.duty !== ev.serial) {
+        if (dist(e, ev.star) > 12) return shopper(br, e, this.taken, r);
+        const a = r() * 6.283, d = 1.7 + r() * 1.3, to = { x: ev.star.x + Math.sin(a) * d, z: ev.star.z + Math.cos(a) * d, yaw: wrap(a + Math.PI) };
+        collide(to); go(to, dist(e, ev.star) > 5);
+      }
+      const i = br.follow(e); if (!br.arrived) return i;
+      if (e.mode !== MODE.PHOTO) { e.yaw = wrap(e.yaw + wrap(Math.atan2(ev.star.x - e.x, ev.star.z - e.z) - e.yaw) * 0.2); if (r() < 0.05) e.mode = MODE.PHOTO; }
+      return IDLE_INPUT;
+    }
+    if (ev.warn) return shopper(br, e, this.taken, r);
+    // dance, freeze, blackout, or being the star: stand where you are
+    if (ev.id === EV.FREEZE && e.mode !== MODE.STATUE && EVENTS[2].seconds - ev.t > 0.12 + (e.id % 5) * 0.06) {
+      if (e.id % 11 === ev.serial % 11 && r() < 0.012) { setMode(e, MODE.FLUB); return IDLE_INPUT; } // somebody always wobbles
+      e.mode = MODE.STATUE;
+    }
+    if (ev.id === EV.DARK && r() < 1 / 60) return pose(r() < 0.5 ? 3 : 4);
+    return IDLE_INPUT;
+  }
+
   // ---- bots: practice partners and stand-ins for people who dropped out ----
   private bot(p: Player, e: Ent): Input {
-    const r = this.rng;
+    const r = this.rng, br = e.brain;
     if (this.phase === PHASE.PREP && p.guard) return IDLE_INPUT;
-    if (this.phase !== PHASE.PLAY) return this.phase === PHASE.REVEAL ? IDLE_INPUT : shopper(e.brain, e, this.taken, r);
+    if (!this.live) return this.phase === PHASE.REVEAL ? IDLE_INPUT : shopper(br, e, this.taken, r);
     if (p.guard) return this.botGuard(p, e);
-    const g = this.players.find((q) => q.guard)?.ent, gd = g ? Math.hypot(g.x - e.x, g.z - e.z) : 99;
+    if (isFrozen(e.mode)) return IDLE_INPUT;
+    const g = this.guard?.ent, gd = g ? dist(g, e) : 99, m = this.mannequin;
+    if (this.phase === PHASE.ESCAPE) {
+      if (e.load === 2) this.letGo();
+      if (p.mission !== 99) { p.mission = 99; br.stop(Math.floor(r() * 30 * 14)); }
+      if (br.wait > 0) { br.wait--; return shopper(br, e, this.taken, r); }
+      if (!br.goal || br.arrived || br.goal.z < 16) br.go(e, { x: EXIT.x0 + 0.8 + r() * 2.8, z: 16.4, yaw: 0 });
+      return br.follow(e);
+    }
+    const ev = this.event;
+    if (e.load === 2) {
+      const o = this.ents.find((n) => n.id === (m.a === e.id ? m.b : m.a)), other = this.owner(o);
+      if (o && other?.online) { // a person leads, the bot keeps the other end up
+        const d = dist(o, e); return d > 1.35 ? aim((o.x - e.x) / d, (o.z - e.z) / d, 0) : aim(0, 0, 0);
+      }
+      if (m.b === e.id && o) { const d = dist(o, e); return d > 1.35 ? aim((o.x - e.x) / d, (o.z - e.z) / d, 0) : aim(0, 0, 0); }
+      if (!br.goal || br.arrived || Math.abs(br.goal.z - MANNEQUIN_DROP.z) > 0.1) br.go(e, { x: MANNEQUIN_DROP.x, z: MANNEQUIN_DROP.z, yaw: 0 });
+      return br.follow(e);
+    }
+    // somebody is standing at the mannequin waiting for a second pair of hands
+    if (!this.isDone(ST.MANNEQUIN) && m.s !== 'carry' && this.calm < 3 && !e.chicken) {
+      const waiting = this.ents.find((n) => n !== e && n.mode === MODE.LIFT);
+      if (waiting && !p.helps && !this.players.some((q) => q.helps && q !== p)) { p.helps = true; br.go(e, { x: m.x + (e.x > m.x ? 0.9 : -0.9), z: m.z + 0.7, yaw: 0 }, gd > 8); }
+      if (p.helps) {
+        if (!waiting) { p.helps = false; br.stop(20); }
+        else if (!br.arrived) { const i = br.follow(e); if (!br.arrived) return i; }
+        return aim(0, 0, BTN_WORK);
+      }
+    } else p.helps = false;
+    if (ev.id && !(ev.id === EV.SALE && p.mission >= 0) && !(ev.id === EV.DARK) && !(ev.warn && p.mission >= 0)) {
+      if (p.mission >= 0) { p.mission = -1; p.missionAt = this.tickNo + 60; br.stop(); }
+      return this.npc(e);
+    }
+    if (e.chicken) {
+      if (br.goal?.z !== CHICKEN_DROP.z) br.go(e, CHICKEN_DROP);
+      if (!br.arrived) { const i = br.follow(e); if (!br.arrived) return i; }
+      if (dist(e, CHICKEN_DROP) > 1.3) br.goal = null;
+      return gd > 3 ? aim(0, 0, BTN_WORK) : pose(1);
+    }
     if (p.mission >= 0) {
-      const undone = !((this.done >> p.mission) & 1);
-      if (undone && !e.brain.arrived) { const i = e.brain.follow(e); if (!e.brain.arrived) return i; }
-      if (undone && gd > 4.5 && this.calm < 6 && this.stationNear(e) === p.mission) return aim(0, 0, BTN_WORK);
-      p.mission = -1; p.missionAt = this.tickNo + 30 * (12 + r() * 25);
-      e.brain.goal = null; e.brain.path = []; e.brain.wait = 30 + Math.floor(r() * 60);
-      return aim(0, 0, 0, 1 + Math.floor(r() * 4));
+      const i = p.mission, open = !this.isDone(i) && !(i === ST.CHICKEN && this.chicken);
+      if (open && !br.arrived) { const q = br.follow(e); if (!br.arrived) return q; }
+      if (open && gd > 4.5 && this.calm <= 0 && dist(e, i === ST.MANNEQUIN ? m : STATIONS[i]) < 1.5 && this.tickNo < p.missionAt) return aim(0, 0, BTN_WORK);
+      if (open && this.calm > 0 && this.calm < 6 && gd > 4.5) return IDLE_INPUT;
+      p.mission = -1; p.missionAt = this.tickNo + 30 * (22 + r() * 45); br.stop(30 + Math.floor(r() * 60));
+      return pose(1 + Math.floor(r() * 4));
     }
     if (this.tickNo > p.missionAt) {
-      const left = STATIONS.map((_, i) => i).filter((i) => !((this.done >> i) & 1));
-      if (left.length) { p.mission = pick(left, r); e.brain.go(e, STATIONS[p.mission]); }
+      const left = STATIONS.map((_, i) => i).filter((i) => i !== ST.STICKER && !this.isDone(i) && !(i === ST.CHICKEN && this.chicken) && !this.players.some((q) => q !== p && q.mission === i)
+        && (i !== ST.MANNEQUIN || (m.s !== 'carry' && this.players.filter((q) => q.ent && !q.guard && !q.online).length > 1)));
+      p.missionAt = this.tickNo + 30 * 40;
+      if (left.length) { p.mission = pick(left, r); br.go(e, p.mission === ST.MANNEQUIN ? { x: m.x + 0.9, z: m.z + 0.7, yaw: Math.PI } : STATIONS[p.mission]); }
     }
-    return shopper(e.brain, e, this.taken, r);
+    return shopper(br, e, this.taken, r);
   }
   private botGuard(p: Player, e: Ent): Input {
-    const r = this.rng;
+    const r = this.rng, br = e.brain;
     if (isFrozen(e.mode)) return IDLE_INPUT;
-    const sees = (o: Ent, d: number) => Math.hypot(o.x - e.x, o.z - e.z) < d && Math.abs(wrap(Math.atan2(o.x - e.x, o.z - e.z) - e.yaw)) < 1.1 && lineClear(e.x, e.z, o.x, o.z, 0.02);
+    const dark = this.event.id === EV.DARK && !this.event.warn;
+    const sees = (o: Ent, d: number) => !o.goneT && dist(o, e) < (dark ? d * 0.5 : d) && Math.abs(wrap(Math.atan2(o.x - e.x, o.z - e.z) - e.yaw)) < 1.0 && lineClear(e.x, e.z, o.x, o.z, 0.02);
     if (!p.chase) {
+      const freeze = this.event.id === EV.FREEZE && !this.event.warn && this.event.t < 3;
       for (const o of this.ents) {
         if (o.guard) continue;
-        const odd = o.mode === MODE.WORK ? 0.05 : o.mode === MODE.PUSH ? 0.03 : Math.hypot(o.vx, o.vz) > (RUN + 2) / 2 ? 0.004 : 0.00004;
-        if (r() < odd && sees(o, 7.5)) { p.chase = o; p.react = 15; e.brain.path = []; break; }
+        const v = Math.hypot(o.vx, o.vz), crowdRuns = this.event.id === EV.SALE || this.event.id === EV.STAR || this.event.id === EV.QUEUE;
+        const odd = isWork(o.mode) ? 0.2 : o.load === 2 ? 0.2 : o.mode === MODE.PUSH || o.mode === MODE.DOOR ? 0.08 : o.chicken ? 0.05 : o.mode === MODE.FLUB ? 0.012
+          : freeze && v > 0.5 ? 0.05 : v > (RUN + WALK) / 2 && !crowdRuns ? 0.004 : 0.00004 + (this.owner(o)?.heat ?? 0) * (this.phase === PHASE.ESCAPE ? 0.03 : 0.014); // somebody saw who was hanging around there
+        if (r() < odd && sees(o, 10.5)) { p.chase = o; p.react = 14; br.stop(); break; }
       }
     }
     if (p.chase) {
       const o = p.chase, dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz);
       if (p.react-- > 0) return IDLE_INPUT;
-      if (!this.ents.includes(o) || p.react < -240) { p.chase = null; return IDLE_INPUT; }
-      if (this.suspect(e) === o && d < 1.9) { p.chase = null; return aim(0, 0, 0, ACT.WHISTLE); }
-      if (d < 2.2 && lineClear(e.x, e.z, o.x, o.z)) return aim(dx / d, dz / d, 0);
-      if (this.tickNo % 12 === 0 || !e.brain.path.length) e.brain.go(e, { x: o.x, z: o.z, yaw: Math.atan2(dx, dz) }, d > 3.5);
-      return e.brain.follow(e);
+      if (!this.ents.includes(o) || o.goneT || p.react < -210) { p.chase = null; br.stop(); return IDLE_INPUT; }
+      if (this.suspect(e) === o && d < 2.0) {
+        // a hunch gets a question first; caught red-handed gets the whistle
+        const sure = isWork(o.mode) || o.load > 0 || o.mode === MODE.FLUB || p.react < -60;
+        if (!sure && this.askCool <= 0) { p.react = -61; return aim(0, 0, 0, ACT.ASK); }
+        if (o.mode === MODE.ASKED) return IDLE_INPUT;
+        if (o.mode >= MODE.WAVE && o.mode <= MODE.SHRUG && !o.load && (this.owner(o)?.heat ?? 0) < 0.45) { p.chase = null; br.stop(20); return IDLE_INPUT; } // good answer, off you go
+        p.chase = null; return aim(0, 0, 0, ACT.WHISTLE);
+      }
+      if (d < 2.4 && lineClear(e.x, e.z, o.x, o.z)) return aim(dx / d, dz / d, 0);
+      if (this.tickNo % 12 === 0 || !br.path.length) br.go(e, { x: o.x, z: o.z, yaw: Math.atan2(dx, dz) }, d > 3.5);
+      return br.follow(e);
     }
-    if (e.brain.wait > 0) { e.brain.wait--; return IDLE_INPUT; }
-    if (!e.brain.goal || e.brain.arrived) {
-      if (e.brain.arrived) { e.brain.arrived = false; e.brain.goal = null; e.brain.wait = 20 + Math.floor(r() * 50); return IDLE_INPUT; }
-      e.brain.go(e, pick(SPOTS, r));
+    if (br.wait > 0) { br.wait--; return IDLE_INPUT; }
+    if (this.phase === PHASE.ESCAPE && (!br.goal || br.arrived)) { br.go(e, { x: EXIT.x + (r() - 0.5) * 4, z: 13.4, yaw: Math.PI + (r() - 0.5) * 2 }, dist(e, EXIT) > 8); br.duty = 1; }
+    if (!br.goal || br.arrived) {
+      if (br.arrived) { br.stop(20 + Math.floor(r() * 50)); return IDLE_INPUT; }
+      const left = STATIONS.filter((_, i) => i < 7 && !this.isDone(i));
+      if (left.length && r() < 0.6) { const s = pick(left, r); br.go(e, { x: s.x + (r() - 0.5) * 4, z: s.z + (s.z < -12 ? 1.4 : (r() - 0.5) * 3), yaw: s.yaw }); }
+      else br.go(e, pick(SPOTS, r));
     }
-    return e.brain.follow(e);
+    return br.follow(e);
   }
 
   // ---- talking to clients ----
@@ -359,25 +795,42 @@ export class Sim {
       this.out.json(p.pid, { t: 'ents', ents, self: p.ent?.id ?? 0 });
     }
   }
+  private sendSecret(p: Player) { if (p.online && p.secret) this.out.json(p.pid, { t: 'mission', text: p.secret.text, done: p.secret.done }); }
+  private sendPick(only?: Player) { for (const p of only ? [only] : this.players) if (p.online && p.caught && this.phase === PHASE.PLAY) this.out.json(p.pid, { t: 'pick', options: this.options, chosen: this.chosen }); }
+  private sendWorld(only?: Player) {
+    for (const p of only ? [only] : this.players) if (p.online)
+      this.out.json(p.pid, { t: 'world', chicken: p.guard && this.chicken === 1 ? 0 : this.chicken, mannequin: { ...this.mannequin } });
+  }
   sendState() {
     const host = this.host;
-    const secret = this.phase === PHASE.PREP || this.phase === PHASE.PLAY;
+    const secret = this.phase === PHASE.PREP || this.live;
     for (const to of this.players) {
       if (!to.online) continue;
       this.out.json(to.pid, { t: 'state', phase: this.phase, round: this.round, rounds: this.order.length, quota: this.quota,
-        players: this.players.map((p) => ({ pid: p.pid, name: p.name, score: p.score, guard: p.guard, caught: p.caught, bot: p.bot, online: p.online || p.bot, host: p === host,
+        players: this.players.map((p) => ({ pid: p.pid, name: p.name, score: p.score, guard: p.guard, caught: p.caught, escaped: p.escaped, bot: p.bot, online: p.online || p.bot, host: p === host,
           // never tell the guard which character belongs to whom
           ent: secret && to.guard && p !== to && !p.guard ? 0 : p.ent?.id ?? 0 })) });
     }
   }
   snapshot(p: Player): ArrayBuffer {
-    const blind = p.guard && this.phase === PHASE.PREP, e = p.ent;
-    const s = e && !p.guard && this.phase === PHASE.PLAY ? this.stationNear(e) : -1;
-    const sus = e && p.guard && this.phase === PHASE.PLAY && !isFrozen(e.mode) ? this.suspect(e) : null;
-    return encodeSnap({ tick: this.tickNo, phase: this.phase, time: this.time, done: this.done, whistles: this.whistles, calm: this.calm,
-      progress: s >= 0 ? Math.min(1, this.work[s]) : 0, target: sus ? sus.id : s >= 0 ? 200 + s : 0, ack: p.ack,
-      self: e ? { x: e.x, z: e.z, vx: e.vx, vz: e.vz, yaw: e.yaw, mode: e.mode, modeT: e.modeT } : null,
-      ents: this.ents.filter((o) => !blind || o === e).map((o) => ({ id: o.id, x: o.x, z: o.z, yaw: o.yaw, mode: o.mode, vx: o.vx + o.sx, vz: o.vz + o.sz })) });
+    const blind = p.guard && this.phase === PHASE.PREP, e = p.ent, ev = this.event;
+    let target = 0, progress = 0, pass = 0;
+    if (e && this.live && !isFrozen(e.mode)) {
+      if (p.guard) target = dist(e, DESK) < 1.3 && !this.suspect(e) ? PROMPT.DESK : this.suspect(e)?.id ?? 0;
+      else {
+        const o = this.option(p, e);
+        if (o >= 0) { target = o < 8 ? PROMPT.STATION + o : o; progress = o < 8 ? this.work[o] : o === PROMPT.DROP ? this.work[0] : 0; }
+        if (o === ST.MANNEQUIN && e.mode === MODE.LIFT) target = PROMPT.PARTNER;
+        if (e.load !== 2) pass = e.chicken ? (this.inFront(e, RULES.passRange, (q) => !q.guard && !q.chicken && !isFrozen(q.mode)) ? 1 : 0) : this.inFront(e, RULES.passRange, (q) => q.chicken) ? 2 : 0;
+      }
+    }
+    const g = this.guard?.ent;
+    return encodeSnap({ tick: this.tickNo, phase: this.phase, time: this.time, done: p.guard && this.live ? this.done & ~(1 << ST.STICKER) : this.done, whistles: this.whistles, calm: this.calm,
+      progress: Math.min(1, progress), target, ack: p.ack, ev: ev.id, evWarn: ev.warn, evT: ev.t, key: e?.prompt?.key ?? 0, keyT: e?.prompt ? e.prompt.t / e.prompt.len : 0,
+      ask: this.askCool, pass, watched: g?.mode === MODE.WATCH,
+      self: e ? { x: e.x, z: e.z, vx: e.vx, vz: e.vz, yaw: e.yaw, mode: e.mode, modeT: e.modeT, load: e.load } : null,
+      ents: this.ents.filter((o) => (!blind || o === e) && !(o.goneT > 0 && o.goneT < 30 && o !== e)).map((o) => ({ id: o.id, x: o.x, z: o.z, yaw: o.yaw, mode: o.mode, vx: o.vx + o.sx, vz: o.vz + o.sz,
+        flags: (o.chicken ? 1 : 0) | (o.sticker && !(p.guard && this.live) ? 2 : 0) | (o.star ? 4 : 0) | (o.load === 2 ? 8 : 0) | (Math.min(7, Math.round(o.cheeks * 7)) << 4) })) });
   }
 }
 export const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);

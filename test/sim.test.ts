@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim, RULES } from '../src/shared/sim.ts';
-import { BOXES, findPath, SPOTS, STATIONS, STATION_RANGE, RADIUS } from '../src/shared/map.ts';
-import { stepBody, MODE, ACT, setMode, type Body } from '../src/shared/motion.ts';
-import { decodeInputs, decodeSnap, encodeInputs, PHASE, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
+import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, inWet, MANNEQUIN_DROP, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
+import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input } from '../src/shared/motion.ts';
+import { decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
 
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
 function room(seed = 1) {
@@ -12,6 +12,17 @@ function room(seed = 1) {
   return { sim, msgs, snaps };
 }
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.tick(); };
+type P = Sim['players'][number];
+type E = Sim['ents'][number];
+const ZERO: Input = { mx: 0, mz: 0, btn: 0, act: 0 };
+/** Runs n ticks with these people holding these keys and everybody else standing still. */
+function play(sim: Sim, n: number, who: [P, Partial<Input> | ((i: number) => Partial<Input>)][]) {
+  for (const p of sim.players) p.last = ZERO;
+  const f = who.map(([p, i]) => [p, typeof i === 'function' ? i : () => i] as const);
+  for (let i = 0; i < n; i++) { for (const [p, g] of f) { p.primed = true; p.queue = [{ seq: p.ack + 1, inp: { ...ZERO, ...g(i) } }]; } sim.tick(); }
+  for (const [p] of f) p.last = ZERO;
+}
+const put = (e: E, x: number, z: number, yaw = 0) => Object.assign(e, { x, z, yaw, vx: 0, vz: 0, sx: 0, sz: 0, mode: 0, modeT: 0 });
 function started(humans = 5, seed = 1) {
   const r = room(seed);
   const pids = Array.from({ length: humans }, (_, i) => r.sim.join('P' + i));
@@ -19,64 +30,179 @@ function started(humans = 5, seed = 1) {
   run(r.sim, RULES.prep * 30 + 2);
   assert.equal(r.sim.phase, PHASE.PLAY);
   const guard = r.sim.players.find((p) => p.guard)!, actors = r.sim.players.filter((p) => !p.guard);
+  r.sim.nextEvent = 1e9; r.sim.calm = 0; // no surprises unless the test asks for them
   return { ...r, guard, actors };
 }
+/** An empty stage: the crowd waits in the far corner. */
+function clear(sim: Sim, keep: E[] = []) { for (const e of sim.ents) if (!keep.includes(e)) { put(e, -20 + (e.id % 7) * 0.8, 12 + (e.id % 5) * 0.8); if (!e.pid) e.brain.stop(1e6); } }
+const kinds = (msgs: { pid: number; m: ServerMsg }[], pid: number) => msgs.flatMap((x) => (x.pid === pid && x.m.t === 'fx' ? [x.m.kind] : []));
 
-test('every spot is walkable and reachable', () => {
-  for (const s of SPOTS) {
+test('every place people go is walkable and reachable', () => {
+  const all = [...SPOTS, ...QUEUE, ...DOORS, ...STATIONS.slice(0, 7), FITTING, CHICKEN_DROP, { x: EXIT.x, z: 16.4 }, MANNEQUIN_DROP];
+  for (const s of all) {
     for (const b of BOXES) assert.ok(!(s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1), `spot inside ${b.kind} ${s.x},${s.z}`);
-    const p = findPath(11, 9, s.x, s.z);
-    assert.ok(p.length, `no path to ${s.x},${s.z}`);
-    const e: Body = { x: s.x, z: s.z, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0 };
-    stepBody(e, { mx: 0, mz: 0, btn: 0, act: 0 }, false);
+    const end = findPath(16.5, 12, s.x, s.z).at(-1);
+    assert.ok(end && Math.hypot(end.x - s.x, end.z - s.z) < 0.5, `no path to ${s.x},${s.z}`);
+    const e: Body = { x: s.x, z: s.z, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0 };
+    stepBody(e, ZERO, false);
     assert.ok(Math.hypot(e.x - s.x, e.z - s.z) < 0.2, `spot too close to furniture ${s.x},${s.z}`);
   }
+  assert.ok(QUEUE.length >= RULES.crowd + 4, 'room for everyone in the queue');
 });
 
 test('round starts with a full crowd and the guard is never told who is human', () => {
-  const { sim, msgs, guard } = started();
+  const { sim, msgs, guard, snaps } = started();
   assert.equal(sim.ents.length, RULES.crowd + 5);
   assert.equal(new Set(sim.ents.map((e) => e.id)).size, sim.ents.length);
   const states = msgs.filter((x) => x.pid === guard.pid && x.m.t === 'state' && (x.m.phase === PHASE.PREP || x.m.phase === PHASE.PLAY));
   assert.ok(states.length);
   for (const { m } of states) if (m.t === 'state') for (const p of m.players) if (!p.guard) assert.equal(p.ent, 0);
-  const prep = msgs.findLast((x) => x.pid === guard.pid && x.m.t === 'ents' && x.m.ents.length === 1);
-  assert.ok(prep, 'guard is blind while the others dress up');
+  assert.ok(msgs.findLast((x) => x.pid === guard.pid && x.m.t === 'ents' && x.m.ents.length === 1), 'guard is blind while the others dress up');
+  assert.ok(!msgs.some((x) => x.pid === guard.pid && x.m.t === 'mission'), 'secret missions stay secret');
+  assert.ok(snaps.get(guard.pid)!.ents.length > 0);
 });
 
 test('catching a human scores, catching an NPC gets the guard scolded', () => {
   const { sim, guard, actors } = started();
-  const g = guard.ent!, a = actors[0].ent!, n = sim.ents.find((e) => !e.pid)!;
-  const face = (o: Body) => { for (const e of sim.ents) if (e !== g && e !== o) { e.x = -13; e.z = 6; } g.x = 11; g.z = 7; g.yaw = 0; o.x = 11; o.z = 8.2; o.mode = 0; g.mode = 0; g.modeT = 0; };
-  const blow = () => { guard.queue = Array.from({ length: 5 }, (_, i) => ({ seq: guard.ack + 1 + i, inp: { mx: 0, mz: 0, btn: 0, act: i ? 0 : ACT.WHISTLE } })); };
-  const w = sim.whistles;
-  face(n); blow(); run(sim, 40);
+  const g = guard.ent!, a = actors[0].ent!, n = sim.ents.find((e) => !e.pid)!, w = sim.whistles;
+  clear(sim, [g, n]); put(g, 11, 12.5); put(n, 11, 13.7); n.brain.stop(1e6);
+  play(sim, 40, [[guard, (i) => ({ act: i ? 0 : ACT.WHISTLE })]]);
   assert.equal(sim.whistles, w - 1); assert.equal(g.mode, MODE.SCOLDED); assert.equal(guard.score, 0);
-  run(sim, 100);
-  face(a); blow(); run(sim, 40);
+  clear(sim, [g, a]); put(g, 11, 12.5); put(a, 11, 13.7);
+  play(sim, 40, [[guard, (i) => ({ act: i ? 0 : ACT.WHISTLE })]]);
   assert.equal(actors[0].caught, true); assert.equal(guard.score, 2); assert.ok(!sim.ents.includes(a));
 });
 
-test('actors win by finishing the quota', () => {
-  const { sim, actors } = started();
-  const a = actors[0];
-  for (let s = 0; s < sim.quota; s++) {
-    a.ent!.x = STATIONS[s].x; a.ent!.z = STATIONS[s].z;
-    a.primed = true;
-    a.queue = Array.from({ length: 100 }, (_, i) => ({ seq: a.ack + 1 + i, inp: { mx: 0, mz: 0, btn: 2, act: 0 } }));
-    sim.players.find((p) => p.guard)!.ent!.x = -14;
-    sim.calm = 0;
-    run(sim, 60); a.queue = Array.from({ length: 100 }, (_, i) => ({ seq: a.ack + 1 + i, inp: { mx: 0, mz: 0, btn: 2, act: 0 } })); run(sim, 65);
+test('each simple job takes its time, leaves a mark and reaches the guard late', () => {
+  for (const s of [ST.CRABS, ST.TAGS, ST.SAUSAGE, ST.MUSIC, ST.CANS]) {
+    const { sim, actors, guard, msgs } = started(), a = actors[0], S = STATIONS[s], need = Math.ceil(S.seconds * 30);
+    clear(sim); put(a.ent!, S.x, S.z, S.yaw);
+    play(sim, need - 5, [[a, { btn: BTN_WORK }]]); assert.equal(sim.doneCount, 0, `${s} too quick`);
+    play(sim, 10, [[a, { btn: BTN_WORK }]]); assert.equal(sim.done, 1 << s, `job ${s}`); assert.equal(a.score, 1);
+    assert.ok(kinds(msgs, guard.pid).includes('noise')); assert.ok(!kinds(msgs, guard.pid).includes('alarm'));
+    run(sim, RULES.alarmDelay * 30 + 5);
+    const al = msgs.find((x) => x.pid === guard.pid && x.m.t === 'fx' && x.m.kind === 'alarm')!.m;
+    assert.ok(al.t === 'fx' && al.n === s && Math.hypot(al.x - S.x, al.z - S.z) < 2);
+    assert.ok(sim.calm > 0, 'a pause before the next one');
   }
-  run(sim, 30);
-  assert.equal(sim.phase, PHASE.REVEAL); assert.ok(a.score >= sim.quota);
+});
+
+test('the chicken is stolen, passed on and stuffed in a locker', () => {
+  const { sim, actors, guard, msgs, snaps } = started(), [a, b] = actors, S = STATIONS[ST.CHICKEN];
+  clear(sim); put(a.ent!, S.x, S.z, S.yaw);
+  play(sim, S.seconds * 30 + 5, [[a, { btn: BTN_WORK }]]);
+  assert.equal(a.ent!.chicken, true); assert.equal(sim.done, 0);
+  assert.ok(msgs.every((x) => x.pid !== guard.pid || x.m.t !== 'world' || x.m.chicken !== 1), 'the guard is not told the chicken is walking about');
+  put(a.ent!, 11, 12.5, 0); put(b.ent!, 11, 13.7, Math.PI);
+  play(sim, 30, [[a, (i) => ({ act: i ? 0 : ACT.PASS })]]);
+  assert.equal(a.ent!.chicken, false); assert.equal(b.ent!.chicken, true); assert.equal(b.ent!.load, 1);
+  assert.ok(snaps.get(a.pid)!.ents.find((e) => e.id === b.ent!.id)!.flags & 1, 'the bulge shows');
+  put(b.ent!, CHICKEN_DROP.x, CHICKEN_DROP.z, CHICKEN_DROP.yaw);
+  play(sim, 45, [[b, { btn: BTN_WORK }]]);
+  assert.equal(sim.done, 1 << ST.CHICKEN); assert.equal(b.ent!.load, 0); assert.equal(b.score, 1);
+});
+
+test('a chicken goes back on the counter when its carrier is caught', () => {
+  const { sim, guard, actors } = started(), a = actors[0].ent!, g = guard.ent!;
+  clear(sim); put(g, 11, 12.5); put(a, 11, 13.7); a.chicken = true; a.load = 1; sim.chicken = 1;
+  play(sim, 40, [[guard, (i) => ({ act: i ? 0 : ACT.WHISTLE })]]);
+  assert.equal(actors[0].caught, true); assert.equal(sim.chicken, 0);
+});
+
+test('the mannequin takes two people', () => {
+  const { sim, actors } = started(), [a, b] = actors, m = sim.mannequin;
+  clear(sim); put(a.ent!, m.x + 0.9, m.z + 0.7);
+  play(sim, 60, [[a, { btn: BTN_WORK }]]); assert.equal(sim.mannequin.s, 'home');
+  put(b.ent!, m.x - 0.9, m.z + 0.7);
+  play(sim, 4, [[a, { btn: BTN_WORK }], [b, { btn: BTN_WORK }]]);
+  assert.equal(sim.mannequin.s, 'carry'); assert.equal(a.ent!.load, 2);
+  put(b.ent!, a.ent!.x + 6, a.ent!.z + 1); run(sim, 2); assert.equal(sim.mannequin.s, 'down', 'too far apart: they drop it');
+  put(a.ent!, MANNEQUIN_DROP.x + 0.6, MANNEQUIN_DROP.z); put(b.ent!, MANNEQUIN_DROP.x - 0.6, MANNEQUIN_DROP.z);
+  a.ent!.load = b.ent!.load = 2; Object.assign(sim.mannequin, { s: 'carry', a: a.ent!.id, b: b.ent!.id }); run(sim, 2);
+  assert.equal(sim.done, 1 << ST.MANNEQUIN); assert.equal(a.score, 1); assert.equal(b.score, 1); assert.equal(a.ent!.load, 0);
+});
+
+test('with a sign on the back, even the guard can be shoved over', () => {
+  const { sim, guard, actors, snaps } = started(), a = actors[0], g = guard.ent!, S = STATIONS[ST.STICKER];
+  clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 11.7, 0);
+  play(sim, 10, [[a, (i) => ({ act: i ? 0 : ACT.PUSH })]]); assert.notEqual(g.mode, MODE.FALL);
+  put(a.ent!, 11, 11.7, 0);
+  play(sim, S.seconds * 30 + 5, [[a, { btn: BTN_WORK }]]); assert.equal(g.sticker, true);
+  assert.equal(snaps.get(guard.pid)!.done, 0, 'the guard has no idea');
+  put(g, 11, 12.5, 0); put(a.ent!, 11, 11.7, 0);
+  play(sim, 12, [[a, (i) => ({ act: i ? 0 : ACT.PUSH })]]); assert.equal(g.mode, MODE.FALL);
+});
+
+test('a question needs the right key in time', () => {
+  for (const right of [true, false]) {
+    const { sim, guard, actors, snaps } = started(), a = actors[0], g = guard.ent!;
+    clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI);
+    play(sim, 6, [[guard, (i) => ({ act: i ? 0 : ACT.ASK })]]);
+    assert.equal(a.ent!.mode, MODE.ASKED); const key = a.ent!.prompt!.key; assert.equal(snaps.get(a.pid)!.key, key);
+    play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.REPLY + (right ? key : (key % 4) + 1) })]]);
+    assert.equal(a.ent!.mode, right ? MODE.WAVE + key - 1 : MODE.FLUB);
+    play(sim, 3, [[guard, (i) => ({ act: i ? 0 : ACT.ASK })]]); assert.ok(sim.askCool > 5, 'asking has a cooldown');
+  }
+});
+
+test('enough mischief opens the doors, and walking out wins', () => {
+  const { sim, actors, guard } = started();
+  const jobs = [ST.CRABS, ST.TAGS, ST.SAUSAGE, ST.MUSIC, ST.CANS], a = actors[0];
+  clear(sim); put(guard.ent!, -20, 14); sim.done = (1 << ST.CHICKEN) | (1 << ST.MANNEQUIN);
+  for (const j of jobs.slice(0, sim.quota - 2)) { const T = STATIONS[j]; assert.equal(sim.phase, PHASE.PLAY); sim.calm = 0; put(a.ent!, T.x, T.z, T.yaw); play(sim, Math.ceil(T.seconds * 30) + 5, [[a, { btn: BTN_WORK }]]); }
+  assert.equal(sim.phase, PHASE.ESCAPE);
+  const before = a.score;
+  put(a.ent!, EXIT.x, 15.2); play(sim, 40, [[a, { mz: 127 }]]);
+  assert.equal(a.escaped, true); assert.equal(a.score, before + 2);
+  sim.time = 0.05; run(sim, 4);
+  assert.equal(sim.phase, PHASE.REVEAL); assert.equal(actors[1].caught, true, 'locked in');
+});
+
+test('nobody out in time means the guard wins, and so does running down the clock', () => {
+  const r = started(); (r.sim as unknown as { startEscape(): void }).startEscape(); clear(r.sim); r.sim.time = 0.05; run(r.sim, 4);
+  const end = r.msgs.findLast((x) => x.m.t === 'result')!.m; assert.ok(end.t === 'result' && end.winner === 'guard');
+  const q = started(); q.sim.time = 0.05; run(q.sim, 4);
+  const e2 = q.msgs.findLast((x) => x.m.t === 'result')!.m; assert.ok(e2.t === 'result' && e2.winner === 'guard');
+});
+
+test('running on the wet floor ends on your backside, walking does not', () => {
+  const S = STATIONS[ST.CRABS];
+  for (const btn of [0, BTN_RUN]) {
+    const e: Body = { x: S.x, z: S.z + 1, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0 }; let wet = false, fell = false;
+    for (let i = 0; i < 40; i++) { stepBody(e, { ...ZERO, mz: i % 40 < 20 ? 127 : -127, btn }, false); wet ||= inWet(e); fell ||= e.mode === MODE.FALL; }
+    assert.ok(wet); assert.equal(fell, btn === BTN_RUN);
+  }
+});
+
+test('the fitting room changes clothes and the staff door moves you elsewhere', () => {
+  const { sim, actors } = started(), a = actors[0], look = a.ent!.look;
+  clear(sim); put(a.ent!, FITTING.x, FITTING.z); play(sim, 50, [[a, { btn: BTN_WORK }]]);
+  assert.notDeepEqual(a.ent!.look, look); assert.equal(a.ent!.mode, MODE.FREE);
+  const d = DOORS[0]; put(a.ent!, d.x, d.z); play(sim, 2, [[a, {}]]); play(sim, 50, [[a, { btn: BTN_WORK }]]);
+  assert.ok(Math.hypot(a.ent!.x - d.x, a.ent!.z - d.z) > 5); assert.ok(DOORS.some((q) => Math.hypot(q.x - a.ent!.x, q.z - a.ent!.z) < 1));
+});
+
+test('every loudspeaker event runs its course and hands the shop back', () => {
+  for (const id of [EV.DANCE, EV.FREEZE, EV.QUEUE, EV.SALE, EV.DARK, EV.STAR]) {
+    const { sim, msgs, actors } = started(5, id + 20); clear(sim, sim.ents.filter((e) => !e.pid)); for (const e of sim.ents) if (!e.pid) e.brain.stop(10);
+    sim.beginEvent(id); assert.ok(msgs.some((x) => x.pid === actors[0].pid && x.m.t === 'event' && x.m.id === id));
+    run(sim, 30 * 17); assert.equal(sim.event.id, 0, `event ${id} ended`);
+    assert.ok(!sim.ents.some((e) => e.mode === MODE.STATUE || e.star || e.prompt));
+  }
+});
+
+test('people already caught choose the next event', () => {
+  const { sim, actors, snaps } = started(); const a = actors[0];
+  a.caught = true; sim.nextEvent = 1; sim.message(actors[1].pid, { t: 'pick', n: 1 }); assert.equal(sim.chosen, -1);
+  sim.message(a.pid, { t: 'pick', n: 1 }); const want = sim.options[1]; run(sim, 40);
+  assert.equal(sim.event.id, want); assert.equal(snaps.get(a.pid)!.ev, want);
 });
 
 test('push knocks the person in front down', () => {
   const { sim } = room(); const p = sim.join('A'), q = sim.join('B');
   const a = sim.players.find((x) => x.pid === p)!, b = sim.players.find((x) => x.pid === q)!;
-  Object.assign(a.ent!, { x: 11, z: 7, yaw: 0 }); Object.assign(b.ent!, { x: 11, z: 8 });
-  sim.binary(p, encodeInputs(1, Array.from({ length: 12 }, (_, i) => i).map((i) => ({ mx: 0, mz: 0, btn: 0, act: i ? 0 : ACT.PUSH }))));
+  put(a.ent!, 11, 12.5, 0); put(b.ent!, 11, 13.5);
+  sim.binary(p, encodeInputs(1, Array.from({ length: 12 }, (_, i) => ({ ...ZERO, act: i ? 0 : ACT.PUSH }))));
   run(sim, 9);
   assert.equal(b.ent!.mode, MODE.FALL);
 });
@@ -87,14 +213,13 @@ test('a full game of bots finishes, with nobody inside furniture', () => {
   sim.message(p, { t: 'start' });
   sim.players[0].bot = true; sim.players[0].online = false; // hand the host over to a bot too
   let caught = 0, done = 0, bad = 0;
-  const ends: string[] = [], seen = new Set<number>();
-  for (let i = 0; i < 30 * 60 * 25 && sim.phase !== PHASE.FINAL; i++) {
+  const seen = new Set<number>();
+  for (let i = 0; i < 30 * 60 * 32 && sim.phase !== PHASE.FINAL; i++) {
     sim.tick();
-    if (sim.phase === PHASE.REVEAL && !seen.has(sim.round)) { ends.push(`${sim.doneCount}/${sim.quota} còn ${sim.whistles} còi, bắt ${sim.players.filter((q) => q.caught).length}`); caught += sim.players.filter((q) => q.caught).length; done += sim.doneCount; seen.add(sim.round); }
+    if (sim.phase === PHASE.REVEAL && !seen.has(sim.round)) { caught += sim.players.filter((q) => q.caught).length; done += sim.doneCount; seen.add(sim.round); }
     if (i % 30 === 0) for (const e of sim.ents) for (const b of BOXES)
       if (e.x > b.x0 - RADIUS + 0.12 && e.x < b.x1 + RADIUS - 0.12 && e.z > b.z0 - RADIUS + 0.12 && e.z < b.z1 + RADIUS - 0.12) bad++;
   }
-  console.log({ ends, ticks: sim.tickNo, caught, done, bad });
   assert.equal(sim.phase, PHASE.FINAL); assert.equal(seen.size, 5); assert.ok(done > 5); assert.ok(caught > 0); assert.equal(bad, 0);
 });
 
@@ -106,10 +231,12 @@ test('someone who drops out can come back to the same character', () => {
   assert.equal(a.ent!.id, id); assert.equal(a.online, true);
 });
 
-test('bad packets are ignored', () => {
+test('snapshots survive the trip and bad packets are ignored', () => {
+  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, ask: 9, pass: 2, watched: true, ack: 70000,
+    self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x7f }] };
+  const d = decodeSnap(encodeSnap(s)); assert.ok(Math.abs(d.progress - 0.2) < 0.003); assert.deepEqual({ ...d, progress: 0.2 }, s);
   assert.equal(decodeInputs(new ArrayBuffer(3)), null);
   assert.equal(decodeInputs(new Uint8Array([1, 0, 0, 0, 1, 200, 0]).buffer), null);
-  const i = [{ mx: -127, mz: 5, btn: 3, act: 6 }];
+  const i = [{ mx: -127, mz: 5, btn: 3, act: 16 }];
   assert.deepEqual(decodeInputs(encodeInputs(9, i)), { firstSeq: 9, inputs: i });
 });
-void setMode; void STATION_RANGE;

@@ -10,7 +10,7 @@ export const SHIRT = ['#ff6b5e', '#ffc93c', '#37c5b4', '#5a8dee', '#ff9ec4', '#8
 export const PANTS = ['#3f5573', '#7b5b48', '#57606e', '#c9a97c', '#38746f'];
 export const HAIR = ['#33241f', '#5e3a26', '#8c5a34', '#1f2230', '#a9a39c'];
 const GUARD_SHIRT = '#3f78c9', GUARD_PANTS = '#263a5c';
-const MAX = 48;
+const MAX = 64;
 
 type Geo = THREE.BufferGeometry;
 const sph = (r: number, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, w = 12, h = 9): Geo =>
@@ -35,6 +35,9 @@ function hairGeos(): Geo[] {
   ];
 }
 
+export const crabGeo = () => merge([sph(0.1, 0, 0.05, 0, 1.25, 0.6, 0.95, 12, 8), sph(0.05, 0.17, 0.08, 0.08, 1, 0.8, 1.3), sph(0.05, -0.17, 0.08, 0.08, 1, 0.8, 1.3), sph(0.018, 0.04, 0.13, 0.07), sph(0.018, -0.04, 0.13, 0.07),
+  ...[-0.05, 0, 0.05].flatMap((z) => [1, -1].map((s) => new THREE.CylinderGeometry(0.012, 0.008, 0.14, 5).rotateZ(s * 0.95).translate(s * 0.15, 0.035, z - 0.02)))]);
+
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Euler(), _s = new THREE.Vector3(), _p = new THREE.Vector3(), _m = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0);
 const color = new THREE.Color();
@@ -52,7 +55,8 @@ class Part {
   flush() { this.mesh.count = this.n; this.mesh.visible = this.n > 0; this.mesh.instanceMatrix.needsUpdate = true; if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true; this.n = 0; }
 }
 
-export interface Actor { x: number; z: number; yaw: number; look: Look; guard: boolean; anim: Animator }
+export interface Actor { x: number; z: number; yaw: number; look: Look; guard: boolean; anim: Animator; paper?: boolean; y?: number }
+const HEIGHT = [0.94, 1, 1.05, 0.98], GIRTH = [1, 0.96, 1.0, 1.12];
 
 export class Crowd {
   parts: Record<string, Part> = {};
@@ -90,6 +94,27 @@ export class Crowd {
     add('conical', new THREE.ConeGeometry(0.47, 0.27, 30, 1).translate(0, 0.33, -0.01), cloth);
     add('cap', merge([dome(HEAD_R * 1.08, 1.4, 0, 0.03, -0.01, -0.15), new THREE.CylinderGeometry(0.33, 0.29, 0.1, 28).translate(0, 0.27, -0.01), sph(0.2, 0, 0.1, 0.24, 1.15, 0.16, 0.85)]), cloth);
     add('badge', sph(0.045, 0, 0, 0, 1, 1, 0.4), gloss, 2, false);
+    // clothes on top: hoops, dungarees, scarf, shirt buttons, skirt
+    const ringAt = (rad: number, y: number, h = 0.045) => new THREE.CylinderGeometry(rad * 0.985, rad, h, 20, 1, true).scale(1, 1, 0.9).translate(0, y, 0);
+    add('hoops', merge([ringAt(0.274, 0.08), ringAt(0.262, 0.19), ringAt(0.222, 0.3)]), cloth, 1, false);
+    add('bib', merge([ringAt(0.282, 0.03, 0.15), new THREE.SphereGeometry(0.282, 14, 8, Math.PI * 0.25, Math.PI * 0.5, 0.75, 0.85).scale(1, 1, 0.92).translate(0, 0.1, 0.0), sph(0.028, 0.09, 0.3, 0.185), sph(0.028, -0.09, 0.3, 0.185)]), cloth, 1, false);
+    add('scarf', merge([new THREE.TorusGeometry(0.125, 0.05, 8, 18).rotateX(Math.PI / 2).translate(0, 0.42, 0), sph(0.05, 0.07, 0.31, 0.19, 0.9, 2.1, 0.5)]), cloth, 1, false);
+    add('buttons', merge([sph(0.018, 0, 0.11, 0.252), sph(0.018, 0, 0.2, 0.24), sph(0.018, 0, 0.29, 0.21), sph(0.07, 0.06, 0.41, 0.1, 1, 0.35, 0.8), sph(0.07, -0.06, 0.41, 0.1, 1, 0.35, 0.8)]), gloss, 1, false);
+    add('skirt', lathe([[0.17, 0.08], [0.25, 0.02], [0.3, -0.08], [0.345, -0.19], [0.33, -0.2]]).scale(1, 1, 0.92), new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide }));
+    add('belly', sph(0.21, 0, 0, 0, 1.05, 0.95, 1, 18, 14), cloth);
+    // things in hands
+    add('chicken', merge([sph(0.13, 0, 0, 0, 1.15, 0.85, 1.25, 14, 10), sph(0.055, 0.1, 0.02, 0.12, 0.9, 0.9, 1.5), sph(0.055, -0.1, 0.02, 0.12, 0.9, 0.9, 1.5), sph(0.026, 0.1, 0.035, 0.21), sph(0.026, -0.1, 0.035, 0.21), sph(0.05, 0.14, 0.01, -0.02, 0.6, 0.7, 1.4), sph(0.05, -0.14, 0.01, -0.02, 0.6, 0.7, 1.4)]), new THREE.MeshStandardMaterial({ roughness: 0.32 }));
+    add('crab', crabGeo(), new THREE.MeshStandardMaterial({ roughness: 0.4 }));
+    add('gun', merge([new THREE.BoxGeometry(0.05, 0.07, 0.17), new THREE.BoxGeometry(0.04, 0.1, 0.045).translate(0, -0.07, -0.05), new THREE.CylinderGeometry(0.045, 0.045, 0.04, 14).rotateZ(Math.PI / 2).translate(0, 0.055, -0.01)]), gloss);
+    add('sausage', new THREE.CapsuleGeometry(0.034, 0.13, 4, 10).rotateX(1.2), gloss);
+    const note = document.createElement('canvas'); note.width = 256; note.height = 300;
+    { const g = note.getContext('2d')!; g.fillStyle = '#fffbe8'; g.fillRect(0, 0, 256, 300); g.fillStyle = '#e8483f'; g.fillRect(88, 0, 80, 26); g.fillStyle = '#b3261e'; g.textAlign = 'center'; g.font = '800 88px "Baloo 2", sans-serif'; g.fillText('ĐÁ', 128, 122); g.fillText('TÔI ĐI', 128, 196, 236); g.lineWidth = 9; g.strokeStyle = '#b3261e'; g.beginPath(); g.moveTo(128, 214); g.lineTo(128, 278); g.moveTo(104, 254); g.lineTo(128, 280); g.lineTo(152, 254); g.stroke(); }
+    const nt = new THREE.CanvasTexture(note); nt.colorSpace = THREE.SRGBColorSpace;
+    this.parts.paper = new Part(scene, new THREE.PlaneGeometry(0.27, 0.31), new THREE.MeshStandardMaterial({ map: nt, side: THREE.DoubleSide, roughness: 0.9 }));
+    // soft contact shadow, so nobody floats
+    const bl = document.createElement('canvas'); bl.width = bl.height = 64;
+    { const g = bl.getContext('2d')!, q = g.createRadialGradient(32, 32, 2, 32, 32, 31); q.addColorStop(0, 'rgba(255,255,255,.62)'); q.addColorStop(0.5, 'rgba(255,255,255,.3)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); }
+    this.parts.blob = new Part(scene, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bl), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), 1, false);
     this.hair = hairGeos().map((g) => new Part(scene, g, cloth));
   }
 
@@ -112,25 +137,35 @@ export class Crowd {
     const o = ac.anim.pose, L = ac.look, g = ac.guard;
     const skin = SKIN[L.skin], shirt = g ? GUARD_SHIRT : SHIRT[L.shirt], pants = g ? GUARD_PANTS : PANTS[L.pants], hair = HAIR[L.hairColor];
     const sq = Math.max(0.6, o[P.squash]), wide = 1 / Math.sqrt(sq);
-    this.root.compose(_p.set(ac.x, Math.max(0, o[P.rootY]) * (o[P.rootP] > 0.3 ? 1 : 0), ac.z), _q.setFromEuler(_e.set(o[P.rootP], ac.yaw, o[P.rootR], 'YXZ')), _s.set(1, 1, 1));
+    const tall = g ? 1.07 : HEIGHT[L.size ?? 1], fat = (g ? 1.1 : GIRTH[L.size ?? 1]) * tall, fwd = o[P.fwd];
+    this.root.compose(_p.set(ac.x + Math.sin(ac.yaw) * fwd, (ac.y ?? 0) + Math.max(0, o[P.rootY]) * (o[P.rootP] > 0.3 ? 1 : 0), ac.z + Math.cos(ac.yaw) * fwd), _q.setFromEuler(_e.set(o[P.rootP], ac.yaw, o[P.rootR], 'YXZ')), _s.set(fat, tall, fat));
+    const flat = Math.min(1, Math.max(0, o[P.rootP] / 1.5));
+    if (!(ac.y ?? 0)) { _m.compose(_p.set(ac.x + Math.sin(ac.yaw) * (fwd + flat * 0.55), 0.012, ac.z + Math.cos(ac.yaw) * (fwd + flat * 0.55)), _q2.setFromEuler(_e.set(0, ac.yaw, 0, 'YXZ')), _s.set(0.95, 1, 0.95 + flat * 0.8)); this.parts.blob.add(_m, '#5a3a2a'); }
     _e.order = 'XYZ';
     const hop = o[P.rootP] > 0.3 ? 0 : o[P.rootY];
     const hipY = 0.4 * sq + hop;
     _m.compose(_p.set(0, hipY, 0), _q.setFromEuler(_e.set(0, o[P.twist] * -0.4, o[P.sway] * -0.7)), _s.set(wide, sq, wide));
     const hipM = this.body.multiplyMatrices(this.root, _m);
     this.parts.hips.add(hipM, pants);
+    const skirt = !g && L.skirt; if (skirt) this.parts.skirt.add(hipM, pants);
     // legs go straight from hip to planted foot
     for (const s of [1, -1]) {
       const [fx, fy, fz, fp] = s > 0 ? [o[P.fLx], o[P.fLy], o[P.fLz], o[P.fLp]] : [o[P.fRx], o[P.fRy], o[P.fRz], o[P.fRp]];
       const air = Math.max(0, hop - 0.05); // feet leave the floor only on real hops
       this.a.set(s * 0.115, -0.06, 0).applyMatrix4(hipM);
       this.b.set(fx, fy + 0.09 + air, fz).applyMatrix4(this.root);
-      this.tube('leg', this.b, this.a, pants);
+      this.tube('leg', this.b, this.a, skirt ? skin : pants);
       this.at('shoe', this.root, fx, fy + air + Math.max(0, fp) * 0.07, fz, g ? '#1d2230' : '#fbf7ee', fp, s * 0.12, 0);
     }
     _m.compose(_p.set(0, hipY + 0.05 * sq, 0), _q.setFromEuler(_e.set(o[P.lean], o[P.twist], o[P.sway])), _s.set(wide, sq, wide));
     const T = this.body.multiplyMatrices(this.root, _m);
     this.parts.torso.add(T, shirt);
+    const second = SHIRT[(L.shirt + 1 + (L.pattern ?? 0) * 2) % 10];
+    if (!g) { const pt = L.pattern; if (pt === 1) this.parts.hoops.add(T, second); else if (pt === 2) this.parts.bib.add(T, pants); else if (pt === 3) this.parts.buttons.add(T, '#fff8e8'); else if (pt === 4) this.parts.scarf.add(T, second); }
+    const be = ac.anim.belly; if (be > 0.03) this.at('belly', T, 0, 0.1, 0.13, shirt, 0, 0, 0, 0.6 + 0.4 * be, 0.6 + 0.4 * be, Math.min(1.25, be));
+    if (ac.paper) this.at('paper', T, 0.01, 0.24, -0.232, '#ffffff', 0.18 + 0.05 * Math.sin(ac.anim.t * 6), Math.PI, 0.07);
+    const tk = o[P.tool];
+    if (tk > 0.03 && ac.anim.tool) this.at(ac.anim.tool === 'paper' ? 'paper' : ac.anim.tool, T, o[P.toolX], o[P.toolY], o[P.toolZ], ({ chicken: '#c96f28', crab: '#ff5f3c', gun: '#ffc93c', sausage: '#cf4a3a', paper: '#ffffff' } as Record<string, string>)[ac.anim.tool], 0, 0, 0, tk, tk, tk);
     if (g) this.at('badge', T, 0.1, 0.26, 0.205, '#ffd447', -0.3);
     else if (L.extra === 2) this.at('bag', T, 0, 0, 0, SHIRT[(L.shirt + 3) % 10]);
     for (const s of [1, -1]) {
@@ -146,6 +181,7 @@ export class Crowd {
       this.tube('sleeve', this.c, this.a, shirt); this.tube('fore', this.b, this.c, skin);
       _m.makeTranslation(this.c); this.parts.elbow.add(_m, shirt);
       _q.setFromRotationMatrix(T); _m.compose(this.b, _q, _s.set(1, 1, 1)); this.parts.hand.add(_m, skin);
+      if (s < 0 && o[P.handR] > 0.05) this.at('sausage', T, o[i], o[i + 1] + 0.1 * o[P.handR], o[i + 2] + 0.01, skin, -1.2, 0, 0, 0.75, 0.75, 0.8 * o[P.handR]);
       if (s < 0 && o[P.phone] > 0.05) this.at('phone', T, o[i] + 0.02, o[i + 1] + 0.05, o[i + 2] + 0.045, '#22283a', -0.7, 0, 0, o[P.phone], o[P.phone], o[P.phone]);
     }
     // the head keeps its size when the body squashes

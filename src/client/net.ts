@@ -40,7 +40,7 @@ export function online(room: string, name: string, h: Handlers, lag: number, jit
 export function solo(name: string, asGuard: boolean, h: Handlers, lag: number, jitter: number): Link {
   const inn = delayed(lag / 2, jitter), out = delayed(lag / 2, jitter);
   const sim: Sim = new Sim({ json: (_p, m) => { const c = structuredClone(m); inn(() => h.msg(c)); }, bin: (_p, b) => inn(() => h.snap(decodeSnap(b))) });
-  let pid = 0;
+  let pid = 0; (window as unknown as { __sim: Sim }).__sim = sim; // practice only: lets automated checks set up a scene
   queueMicrotask(() => {
     pid = sim.join(name);
     for (let i = 0; i < 4; i++) sim.message(pid, { t: 'bot' });

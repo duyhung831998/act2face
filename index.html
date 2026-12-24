@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Diễn Sâu</title>
-<meta name="claude:search" content="Game 3D hài hước trên trình duyệt PC: giả làm khách NPC trong siêu thị để lén phá phách, hoặc làm bảo vệ đi tìm người thật và thổi còi bắt. Bản chơi thử một mình với máy. Tương tự các game trốn tìm giữa đám NPC. Hình hoạt hình nhiều màu, điều khiển bằng bàn phím và chuột.">
+<meta name="claude:search" content="Game 3D hài hước trên trình duyệt PC: giả làm khách NPC trong siêu thị để lén phá phách, hoặc làm bảo vệ đi tìm người thật và thổi còi bắt. Bản chơi thử một mình với máy. Tương tự các game trốn tìm giữa đám NPC. Siêu thị nhiều khu: thịt, hải sản, điện tử, đồ chơi, quần áo, hoa quả. Hình hoạt hình nhiều màu, điều khiển bằng bàn phím và chuột.">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -13,12 +13,21 @@
   <div id="top"><div id="timer"></div><div id="quota"></div></div>
   <div id="role"></div>
   <ul id="team"></ul>
-  <div id="prompt"></div>
+  <div id="secret" hidden></div>
+  <canvas id="mini" hidden></canvas>
+  <button id="gear">Cài đặt</button>
+  <div id="event" hidden></div>
   <div id="banner"></div>
+  <div id="watched" hidden>Bảo vệ đang xem camera</div>
+  <div id="qte" hidden></div>
+  <div id="prompt"></div>
+  <div id="zone"></div>
+  <div id="cctv" hidden></div>
   <div id="keys"></div>
 </div>
 <div id="cover" hidden></div>
 <div id="panel"></div>
+<div id="over" hidden></div>
 <div id="status"></div>
 <div id="fps" hidden></div>
 <script type="module" src="/src/client/main.ts"></script>

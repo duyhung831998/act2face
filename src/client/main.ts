@@ -1,20 +1,25 @@
 import './style.css';
 import * as THREE from 'three';
 import { buildScene, hole } from './scene.ts';
+import { CCTV, drawMap, World, type Ctx } from './world.ts';
 import { Crowd, type Actor } from './characters.ts';
 import { Animator, P } from './pose.ts';
 import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
-import { sfx, unlock } from './audio.ts';
-import { ACT, BTN_RUN, BTN_WORK, MODE, type Input } from '../shared/motion.ts';
-import { encodeInputs, PHASE, type EntInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
-import { STATIONS } from '../shared/map.ts';
+import { announce, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
+import { ACT, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
+import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
+import { BOXES, CHICKEN_DROP, DOORS, EXIT, HALF_D, HALF_W, inPit, inWet, lineClear, MANNEQUIN_DROP, SALES, ST, STATIONS, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const q = new URLSearchParams(location.search);
 const LAG = Number(q.get('lag')) || 0, JITTER = Number(q.get('jitter')) || 0, SOLO_ONLY = import.meta.env.VITE_SOLO === '1';
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-type State = Extract<ServerMsg, { t: 'state' }>;
+type State = Extract<ServerMsg, { t: 'state' }>; type Fx = Extract<ServerMsg, { t: 'fx' }>;
+const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage may be blocked */ } } };
+const opt = { sfx: 80, music: 50, sens: 100, sharp: 1, ...(() => { try { return JSON.parse(store.get('caidat') ?? '{}'); } catch { return {}; } })() } as { sfx: number; music: number; sens: number; sharp: number };
+const applyOpt = () => { volume.sfx = opt.sfx / 100; volume.music = opt.music / 100; setVolume(); store.set('caidat', JSON.stringify(opt)); };
+applyOpt();
 
 await Promise.all(['600', '800'].map((w) => document.fonts.load(`${w} 20px "Baloo 2"`, 'Siêu thị ạ')).map((p) => p.catch(() => 0)));
 
@@ -22,224 +27,413 @@ await Promise.all(['600', '800'].map((w) => document.fonts.load(`${w} 20px "Balo
 const canvas = $<HTMLCanvasElement>('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 0.98;
-const { scene, markers } = buildScene();
-const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 90);
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.0;
+const built = buildScene(), { scene, markers } = built, world = new World(built);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 90);
 const crowd = new Crowd(scene);
 // Only you see this ring: it answers "which one am I?" in a crowd of lookalikes.
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.47, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 }));
-ring.position.y = 0.015; scene.add(ring);
-let ratio = Math.min(devicePixelRatio, 1.75);
+ring.position.y = 0.02; scene.add(ring);
+let ratio = Math.min(devicePixelRatio, 1.75) * opt.sharp;
 function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
+renderer.compile(scene, camera);
 
 // ---------- game state ----------
 let link: Link | null = null, state: State | null = null, snap: Snap | null = null, me = 0, selfId = 0, room = '', soloMode = false;
-let ents = new Map<number, EntInfo>();
-const actors = new Map<number, Actor>(), time = new Timeline(), pred = new Predictor();
-let result: Extract<ServerMsg, { t: 'result' }> | null = null;
+let ents = new Map<number, EntInfo>(), flags = new Map<number, number>();
+let actors = new Map<number, Actor>(); const modes = new Map<number, number>(), time = new Timeline(), pred = new Predictor();
+let result: Extract<ServerMsg, { t: 'result' }> | null = null, secret: { text: string; done: boolean } | null = null, choice: { options: number[]; chosen: number } | null = null;
+let sale: { x: number; z: number } | null = null, starAt = { x: 0, z: 0 }, evTotal = 1;
+let pins: { x: number; z: number; text: string; until: number }[] = [];
+/** Clips of whistle moments, played back while the round is being unmasked. */
+interface Clip { frames: Timeline['frames']; ents: Map<number, EntInfo>; x: number; z: number; text: string; wrong: boolean }
+let clips: Clip[] = [], replay: { clip: Clip; tl: Timeline; actors: Map<number, Actor> } | null = null, queue: Clip[] = [];
 const mine = () => state?.players.find((p) => p.pid === me);
+const amGuard = () => !!mine()?.guard;
+const fresh = () => { actors.clear(); modes.clear(); time.reset(); pred.reset(); };
 
 const handlers = {
   status: (t: string) => { $('status').textContent = t; if (t) pred.reset(); },
-  snap: (s: Snap) => { snap = s; time.push(s, performance.now() / 1000); pred.server(s); },
+  snap: (s: Snap) => { snap = s; for (const e of s.ents) flags.set(e.id, e.flags); time.push(s, performance.now() / 1000); pred.server(s); },
   msg: (m: ServerMsg) => {
     if (m.t === 'you') { me = m.pid; pred.reset(); pred.seq = 0; }
     else if (m.t === 'ents') {
       const next = new Map(m.ents.map((e) => [e.id, e]));
       // a new round re-deals ids: forget everyone whose looks changed
-      const fresh = [...next.values()].filter((e) => ents.has(e.id) && JSON.stringify(ents.get(e.id)) !== JSON.stringify(e)).length > 2;
-      if (fresh) { actors.clear(); time.reset(); pred.reset(); }
+      if ([...next.values()].filter((e) => ents.has(e.id) && JSON.stringify(ents.get(e.id)) !== JSON.stringify(e)).length > 3) fresh();
       ents = next; selfId = m.self;
     } else if (m.t === 'state') {
-      const was = state?.phase; state = m; pred.guard = !!mine()?.guard;
-      if (m.phase !== was) { if (m.phase !== PHASE.REVEAL) result = null; if (m.phase === PHASE.PREP) { actors.clear(); time.reset(); pred.reset(); } }
+      const was = state?.phase; state = m; pred.guard = amGuard();
+      if (m.phase !== was) phaseChanged(m.phase);
       ui();
-    } else if (m.t === 'result') { result = m; ui(); }
+    } else if (m.t === 'world') { world.chicken = m.chicken; world.mannequin = m.mannequin; }
+    else if (m.t === 'mission') { if (m.done && !secret?.done) { sfx.mission(); banner('Xong nhiệm vụ bí mật, thêm 2 điểm!', 'good'); } secret = m; ui(); }
+    else if (m.t === 'pick') { choice = m; ui(); }
+    else if (m.t === 'event') { sale = m.id === EV.SALE ? { x: SALES[m.at].x, z: SALES[m.at].z } : null; starAt = m; evTotal = EVENTS[m.id].seconds; announce(m.id === EV.SALE ? `${EVENTS[m.id].call} ở ${SALES[m.at].name}` : EVENTS[m.id].call); }
+    else if (m.t === 'result') { result = m; ui(); }
     else if (m.t === 'error') { $('status').textContent = m.text; setTimeout(() => ($('status').textContent = ''), 3500); if (!state) menu(); }
     else if (m.t === 'fx') fx(m);
   },
 };
-function fx(m: Extract<ServerMsg, { t: 'fx' }>) {
-  const v = Math.max(0.05, 1 - Math.hypot(m.x - focus.x, m.z - focus.z) / 16);
-  if (m.kind === 'whistle') sfx.whistle(v);
-  if (m.kind === 'push') sfx.push(v);
-  if (m.kind === 'bell') { sfx.bell(); banner(mine()?.guard ? 'Tìm người thật giữa đám khách!' : 'Diễn cho khéo vào nhé!'); }
-  if (m.kind === 'done') { sfx.done(); const s = STATIONS[Number(m.text)]; banner(mine()?.guard ? `Có chuyện ở ${s.name}!` : `Xong việc: ${s.doing}`); }
-  if (m.kind === 'caught') { sfx.caught(); banner(`${m.text} đã bị tóm!`); }
-  if (m.kind === 'scold') { sfx.scold(); banner(mine()?.guard ? 'Bắt nhầm khách rồi!' : 'Bảo vệ bắt nhầm, tranh thủ đi!'); }
+function phaseChanged(ph: number) {
+  if (ph !== PHASE.REVEAL) { result = null; replay = null; queue = []; }
+  if (ph === PHASE.PREP) { fresh(); world.reset(); clips = []; pins = []; secret = choice = null; follow = -1; tips.clear(); camPitch = 0.3; }
+  if (ph === PHASE.LOBBY) { fresh(); world.reset(); }
+  if (ph === PHASE.REVEAL) { queue = [...clips].sort((a, b) => +b.wrong - +a.wrong).slice(0, 2); camT = 0; follow = -1; choice = null; }
+}
+const KEYNAME = ['', 'vẫy tay', 'cúi chào', 'giơ ngón cái', 'nhún vai'];
+function keep(m: Fx, text: string, wrong: boolean) {
+  const was = ents; setTimeout(() => { if (time.frames.length > 30 && state && isLive(state.phase) || state?.phase === PHASE.REVEAL) clips.push({ frames: time.frames.slice(-54), ents: was, x: m.x, z: m.z, text, wrong }); }, wrong ? 1500 : 60);
+}
+function fx(m: Fx) {
+  const g = amGuard(), { x, z } = m, now = performance.now() / 1000;
+  switch (m.kind) {
+    case 'whistle': sfx.whistle(x, z); break;
+    case 'push': sfx.push(x, z, !!m.n); break;
+    case 'bell': sfx.bell(); banner(g ? 'Tìm người thật giữa đám khách!' : 'Diễn cho khéo vào nhé!'); break;
+    case 'done': sfx.mischief(m.n!, x, z); if (!g) { setTimeout(sfx.done, 250); banner(m.n === ST.STICKER ? 'Đã dán! Ai cũng có cớ đá bảo vệ rồi' : `Xong việc: ${STATIONS[m.n!].doing}`, 'good'); } break;
+    case 'noise': sfx.mischief(m.n!, x, z); if (m.n === ST.CANS || m.n === ST.MUSIC) banner('Nghe thấy tiếng gì đó…'); break;
+    case 'alarm': sfx.alarm(); banner(`${STATIONS[m.n!].area}: ${STATIONS[m.n!].alarm}`, 'bad'); pins.push({ x, z, text: STATIONS[m.n!].area, until: now + 16 }); break;
+    case 'caught': sfx.caught(); banner(`${m.text} đã bị tóm!`, g ? 'good' : 'bad'); keep(m, `${m.text} bị tóm`, false); break;
+    case 'scold': sfx.scold(x, z); banner(g ? 'Bắt nhầm khách rồi!' : 'Bảo vệ bắt nhầm khách!', g ? 'bad' : 'good'); keep(m, 'Bắt oan khách vô tội', true); break;
+    case 'ask': sfx.ask(x, z); if (g) banner(`Khách phải ${KEYNAME[m.n!]}. Nhìn kỹ nhé!`); break;
+    case 'reply': sfx.reply(x, z, !!m.n, 220 + ((m.b ?? 0) * 37) % 160); break;
+    case 'pass': sfx.pass(x, z); if (m.b === selfId) banner('Bạn đang ôm con gà!'); break;
+    case 'door': world.door(x, z, now); sfx.door(x, z); break;
+    case 'dress': world.dress(now); sfx.curtain(x, z); break;
+    case 'open': announce('Siêu thị sắp đóng cửa, mời quý khách ra về'); banner(g ? 'Chúng nó phá đủ rồi! Chặn ở cửa ra!' : 'Phá đủ rồi! Đi ra cửa như khách bình thường', g ? 'bad' : 'good'); break;
+    case 'escape': sfx.escape(); banner(`${m.text} đã thoát!`, g ? 'bad' : 'good'); break;
+  }
 }
 let bannerT = 0;
-function banner(t: string) { $('banner').textContent = t; $('banner').classList.add('on'); clearTimeout(bannerT); bannerT = window.setTimeout(() => $('banner').classList.remove('on'), 2600); }
+function banner(t: string, cls = '') { const b = $('banner'); b.textContent = t; b.className = 'on ' + cls; clearTimeout(bannerT); bannerT = window.setTimeout(() => (b.className = cls), 3000); }
 
 // ---------- menus ----------
 const panel = $('panel');
-let myName = ''; try { myName = localStorage.getItem('ten') ?? ''; } catch { /* storage may be blocked */ }
+let myName = store.get('ten') ?? '', overlay = '';
 function menu() {
-  state = null; $('hud').hidden = true; $('cover').hidden = true;
+  state = null; $('hud').hidden = true; $('cover').hidden = true; play('shop');
   const asked = (q.get('room') ?? '').toUpperCase();
   panel.innerHTML = `<div class="card"><h1>Diễn Sâu</h1><p>Giả làm khách siêu thị, lén phá phách, đừng để bảo vệ tóm.</p>
     <label>Tên của bạn<input id="name" maxlength="16" value="${esc(myName)}" placeholder="Ví dụ: Tèo"></label>
     ${SOLO_ONLY ? '' : `<div class="row"><button class="main" id="go">${asked ? 'Vào phòng ' + esc(asked) : 'Tạo phòng'}</button></div>
-    ${asked ? '' : '<div class="row" style="margin-top:10px"><input id="code" maxlength="8" placeholder="Mã phòng" style="flex:1 1 120px;width:120px"><button id="join">Vào bằng mã</button></div>'}<hr>`}
-    <p>Chơi thử một mình với máy:</p><div class="row"><button class="teal" id="sa">Giả làm khách</button><button class="teal" id="sg">Làm bảo vệ</button></div></div>`;
-  const name = () => { myName = $<HTMLInputElement>('name').value.trim() || 'Khách'; try { localStorage.setItem('ten', myName); } catch { /* fine */ } unlock(); return myName; };
+    ${asked ? '' : '<div class="row gap"><input id="code" maxlength="8" placeholder="Mã phòng" style="flex:1 1 120px;width:120px"><button id="join">Vào bằng mã</button></div>'}<hr>`}
+    <p class="tight">Tập một mình với máy:</p><div class="row"><button class="teal" id="sa">Giả làm khách</button><button class="blue" id="sg">Làm bảo vệ</button></div>
+    <div class="row gap"><button id="how">Cách chơi</button><button id="set">Cài đặt</button></div></div>`;
+  const name = () => { myName = $<HTMLInputElement>('name').value.trim() || 'Khách'; store.set('ten', myName); unlock(); return myName; };
   const enter = (code: string) => {
     if (!/^[A-Z0-9]{4,8}$/.test(code)) { $('status').textContent = 'Mã phòng gồm 4–8 chữ hoặc số.'; return; }
     room = code; soloMode = false; const n = name(); history.replaceState(null, '', `?room=${code}${LAG ? '&lag=' + LAG : ''}${JITTER ? '&jitter=' + JITTER : ''}`);
     panel.innerHTML = ''; link = online(code, n, handlers, LAG, JITTER);
   };
-  const play = (g: boolean) => { soloMode = true; const n = name(); panel.innerHTML = ''; link = solo(n, g, handlers, LAG, JITTER); canvas.focus(); };
-  $('sa').onclick = () => play(false); $('sg').onclick = () => play(true);
+  const start = (g: boolean) => { soloMode = true; const n = name(); panel.innerHTML = ''; link = solo(n, g, handlers, LAG, JITTER); canvas.focus(); };
+  $('sa').onclick = () => start(false); $('sg').onclick = () => start(true); $('how').onclick = () => { unlock(); show('how'); }; $('set').onclick = () => { unlock(); show('set'); };
   if (!SOLO_ONLY) {
     $('go').onclick = () => enter(asked || Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''));
     if (!asked) $('join').onclick = () => enter($<HTMLInputElement>('code').value.trim().toUpperCase());
   }
 }
+const k = (s: string) => `<kbd>${s}</kbd>`;
+function show(what: string) {
+  overlay = what; const o = $('over'); o.hidden = !what; if (!what) return;
+  document.exitPointerLock?.();
+  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><div class="cols">
+    <section><h3 class="t">Phe Diễn</h3><ol><li>Đi đứng y như khách thường. Khách ít khi chạy, hay dừng lại ngắm đồ.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
+    <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
+    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Phe Diễn đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng.</p>
+    <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
+  else {
+    const sl = (id: keyof typeof opt, t: string, a: number, b: number) => `<label class="sl"><span>${t}</span><input type="range" id="o_${id}" min="${a}" max="${b}" value="${opt[id]}"></label>`;
+    o.innerHTML = `<div class="card"><h2>Cài đặt</h2>${sl('sfx', 'Tiếng động', 0, 100)}${sl('music', 'Nhạc', 0, 100)}${sl('sens', 'Độ nhạy chuột', 30, 220)}
+      <label class="sl"><span>Hình ảnh</span><select id="o_sharp"><option value="1">Nét</option><option value="0.75">Vừa</option><option value="0.55">Nhẹ máy</option></select></label>
+      <div class="row gap"><button class="main" id="ok">Xong</button>${state ? '<button id="quit">Rời phòng</button>' : ''}</div></div>`;
+    for (const id of ['sfx', 'music', 'sens'] as const) $<HTMLInputElement>('o_' + id).oninput = (e) => { opt[id] = Number((e.target as HTMLInputElement).value); applyOpt(); if (id === 'sfx') sfx.beep(); };
+    const s = $<HTMLSelectElement>('o_sharp'); s.value = String(opt.sharp); s.onchange = () => { opt.sharp = Number(s.value); ratio = Math.min(devicePixelRatio, 1.75) * opt.sharp; resize(); applyOpt(); };
+    if ($('quit')) $('quit').onclick = leave;
+  }
+  $('ok').onclick = () => show('');
+}
+function leave() { show(''); link?.close(); link = null; snap = null; ents.clear(); fresh(); world.reset(); if (!soloMode) history.replaceState(null, '', location.pathname); q.delete('room'); menu(); }
+$('gear').onclick = () => show('set');
+
 const KEYS = {
-  move: '<span><kbd>WASD</kbd>đi</span><span><kbd>Shift</kbd>chạy</span>', view: '<span><kbd>Chuột</kbd>nhìn quanh</span>',
-  act: '<span><kbd>1</kbd>ngắm</span><span><kbd>2</kbd>gãi đầu</span><span><kbd>3</kbd>điện thoại</span><span><kbd>4</kbd>đứng đơ</span>',
+  move: `<span>${k('WASD')}đi</span><span>${k('Shift')}chạy</span>`,
+  act: `<span>${k('1')}ngắm</span><span>${k('2')}gãi đầu</span><span>${k('3')}điện thoại</span><span>${k('4')}đơ</span>`,
 };
 function ui() {
   if (!state) return;
-  const p = mine(), ph = state.phase, playing = ph === PHASE.PREP || ph === PHASE.PLAY;
+  const p = mine(), ph = state.phase, live = isLive(ph), playing = ph === PHASE.PREP || live, out = !!(p?.caught || p?.escaped);
   $('hud').hidden = false;
   $('cover').hidden = !(ph === PHASE.PREP && p?.guard);
   if (!$('cover').hidden) $('cover').innerHTML = '<div><b>Bạn là bảo vệ</b>Quay mặt đi chờ mọi người trà trộn vào đám khách…</div>';
-  $('role').textContent = ph === PHASE.LOBBY ? `Phòng ${room}` : `Vòng ${state.round}/${state.rounds}: ${p?.guard ? 'Bảo vệ' : p?.caught ? 'Đã bị tóm' : 'Phe Diễn'}`;
+  $('role').textContent = ph === PHASE.LOBBY ? (soloMode ? 'Chơi với máy' : `Phòng ${room}`) : `Vòng ${state.round}/${state.rounds}: ${p?.guard ? 'Bảo vệ' : p?.escaped ? 'Đã thoát' : p?.caught ? 'Đã bị tóm' : 'Phe Diễn'}`;
   $('role').className = p?.guard && ph !== PHASE.LOBBY ? 'guard' : '';
-  $('top').hidden = !playing;
-  $('team').innerHTML = ph === PHASE.LOBBY || ph === PHASE.FINAL ? '' : state.players.map((x) => `<li class="${x.caught ? 'off' : ''}">${esc(x.name)}${x.guard ? ' (bảo vệ)' : ''}: ${x.score} điểm</li>`).join('');
+  $('top').hidden = !playing; $('mini').hidden = !live && ph !== PHASE.PREP;
+  $('team').innerHTML = ph === PHASE.LOBBY || ph === PHASE.FINAL ? '' : state.players.map((x) => `<li class="${x.caught ? 'off' : x.escaped ? 'win' : ''}">${esc(x.name)}${x.guard ? ' (bảo vệ)' : x.escaped ? ' (đã thoát)' : ''}: ${x.score}</li>`).join('');
   $('team').hidden = !$('team').innerHTML;
-  $('keys').innerHTML = p?.caught && playing ? '<span>Bạn đang xem từ trên cao</span>' : p?.guard ? KEYS.move + KEYS.view + '<span><kbd>Chuột trái</kbd>hoặc <kbd>Space</kbd>thổi còi bắt</span>'
-    : KEYS.move + KEYS.view + (ph === PHASE.LOBBY ? '' : '<span><kbd>E</kbd>giữ để làm việc xấu</span>') + '<span><kbd>F</kbd>xô</span>' + KEYS.act + (ph === PHASE.LOBBY ? '<span><kbd>5</kbd>nhảy</span>' : '');
-  const board = [...state.players].sort((a, b) => b.score - a.score).map((x) => `<li><span>${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span>${ph === PHASE.LOBBY ? '' : `<b>${x.score}</b>`}</li>`).join('');
+  $('secret').hidden = !secret || !playing || !!p?.guard; if (secret) $('secret').innerHTML = `<b>${secret.done ? 'Xong! +2' : 'Nhiệm vụ bí mật'}</b>${esc(secret.text)}`; $('secret').className = secret?.done ? 'done' : '';
+  $('keys').hidden = ph === PHASE.REVEAL || ph === PHASE.FINAL;
+  $('keys').innerHTML = out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard && ph !== PHASE.LOBBY ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span>`
+    : KEYS.move + (ph === PHASE.LOBBY ? '' : `<span>${k('E')}phá</span><span>${k('Q')}chuyền gà</span>`) + `<span>${k('F')}xô</span>` + KEYS.act + (ph === PHASE.LOBBY ? `<span>${k('5')}nhảy</span>` : '');
+  const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span>${ph === PHASE.LOBBY ? '' : `<b>${x.score}</b>`}</li>`).join('');
   if (ph === PHASE.LOBBY) {
     const host = !!p?.host, n = state.players.length;
-    panel.innerHTML = `<div class="card side"><h2>Phòng ${room}</h2><p>Gửi link cho bạn bè để vào cùng.</p><div class="row"><button class="teal" id="copy">Chép link mời</button></div>
-      <ul class="list">${board}</ul>${host ? `<div class="row"><button id="bot" ${n >= 5 ? 'disabled' : ''}>Thêm máy</button><button id="nobot" ${state.players.some((x) => x.bot) ? '' : 'disabled'}>Bớt máy</button></div><div class="row" style="margin-top:10px"><button class="main" id="start" ${n < 2 ? 'disabled' : ''}>Bắt đầu</button></div>` : '<p>Chờ chủ phòng bắt đầu…</p>'}</div>`;
-    $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { prompt('Link mời:', u); } };
+    panel.innerHTML = `<div class="card side"><h2>Phòng ${room}</h2><p>Gửi link cho bạn bè để vào cùng. Cần 2 đến 5 người.</p><div class="row"><button class="teal" id="copy">Chép link mời</button></div>
+      <ul class="list">${board}</ul>${host ? `<div class="row"><button id="bot" ${n >= 5 ? 'disabled' : ''}>Thêm máy</button><button id="nobot" ${state.players.some((x) => x.bot) ? '' : 'disabled'}>Bớt máy</button></div><div class="row gap"><button class="main" id="start" ${n < 2 ? 'disabled' : ''}>Bắt đầu</button></div>` : '<p>Chờ chủ phòng bắt đầu…</p>'}<div class="row gap"><button id="how2">Cách chơi</button></div></div>`;
+    $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { $('status').textContent = 'Link mời: ' + u; } };
+    $('how2').onclick = () => show('how');
     if (host) { $('bot').onclick = () => link!.json({ t: 'bot' }); $('nobot').onclick = () => link!.json({ t: 'nobot' }); $('start').onclick = () => { unlock(); link!.json({ t: 'start' }); }; }
   } else if (ph === PHASE.REVEAL && result) {
     document.exitPointerLock?.();
-    panel.innerHTML = `<div class="card side"><h2>${result.winner === 'guard' ? 'Bảo vệ thắng!' : 'Phe Diễn thắng!'}</h2><p>${esc(result.reason)}.</p><ul class="list">${board}</ul><p>${state.round < state.rounds ? 'Sắp đổi bảo vệ…' : 'Đang tổng kết…'}</p></div>`;
+    panel.innerHTML = `<div class="card side"><h2 class="${result.winner === 'guard' ? 'b' : 't'}">${result.winner === 'guard' ? 'Bảo vệ thắng!' : 'Phe Diễn thắng!'}</h2><p>${esc(result.reason)}.</p>
+      ${result.awards.map((a, i) => `<div class="award" style="animation-delay:${0.5 + i * 0.5}s"><b>${esc(a.title)}</b><span>${esc(a.name)}, ${esc(a.detail)}</span></div>`).join('')}<ul class="list">${board}</ul><p class="tight">${state.round < state.rounds ? 'Sắp đổi bảo vệ…' : 'Đang tổng kết…'}</p></div>`;
   } else if (ph === PHASE.FINAL) {
     const top = [...state.players].sort((a, b) => b.score - a.score)[0];
     panel.innerHTML = `<div class="card"><h2>${esc(top.name)} thắng chung cuộc!</h2><ul class="list">${board}</ul><div class="row">${soloMode ? '<button class="main" id="again">Về màn hình chính</button>' : p?.host ? '<button class="main" id="again">Chơi ván mới</button>' : '<p>Chờ chủ phòng mở ván mới…</p>'}</div></div>`;
-    if ($('again')) $('again').onclick = () => { if (soloMode) { link?.close(); link = null; actors.clear(); ents.clear(); time.reset(); pred.reset(); menu(); } else link!.json({ t: 'lobby' }); };
+    if ($('again')) $('again').onclick = () => { if (soloMode) leave(); else link!.json({ t: 'lobby' }); };
+  } else if (ph === PHASE.PLAY && p?.caught && choice?.options.length === 2) {
+    document.exitPointerLock?.();
+    panel.innerHTML = `<div class="card bottom"><h3>Bạn giữ phòng loa. Chọn sự kiện sắp tới:</h3><div class="row">${choice.options.map((o, i) => `<button class="${choice!.chosen === i ? 'main' : ''}" data-n="${i}" ${choice!.chosen >= 0 ? 'disabled' : ''}>${EVENTS[o].name}</button>`).join('')}</div></div>`;
+    for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-n]')) b.onclick = () => { sfx.beep(); link!.json({ t: 'pick', n: Number(b.dataset.n) }); };
   } else panel.innerHTML = '';
 }
 
 // ---------- controls ----------
 const down = new Set<string>();
-let act = 0, camYaw = Math.PI, camPitch = 0.7, drag = false;
-const canAct = () => link && state && state.phase !== PHASE.FINAL;
+let act = 0, camYaw = Math.PI, camPitch = 0.3, drag = false, tv = 0, follow = -1, camT = 0;
+const canAct = () => link && state && state.phase !== PHASE.FINAL && !overlay;
+const watching = () => amGuard() && pred.body?.mode === MODE.WATCH;
+const spectating = () => !!state && isLive(state.phase) && !!(mine()?.caught || mine()?.escaped);
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement) return;
-  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyO' && !e.repeat && state) return show(overlay ? '' : 'set');
+  if (e.code === 'KeyH' && !e.repeat && state) return show(overlay ? '' : 'how');
   if (e.repeat || !canAct()) return;
   down.add(e.code);
-  const n = /^(?:Digit|Numpad)([1-5])$/.exec(e.code);
-  if (n) act = n[1] === '5' ? (state!.phase === PHASE.LOBBY ? ACT.DANCE : 0) : Number(n[1]);
+  const n = Number(/^(?:Digit|Numpad)([1-5])$/.exec(e.code)?.[1] ?? 0), g = amGuard() && state!.phase !== PHASE.LOBBY;
+  if (n) act = snap?.key && n < 5 ? ACT.REPLY + n : n === 5 ? (isLive(state!.phase) ? 0 : ACT.DANCE) : n;
   if (e.code === 'KeyF') act = ACT.PUSH;
-  if (e.code === 'Space' && mine()?.guard) act = ACT.WHISTLE;
+  if (e.code === 'KeyQ' && !g) act = ACT.PASS;
+  if (e.code === 'KeyE' && g) {
+    if (watching()) tv = (tv + 1) % CCTV.length;
+    else if (snap?.target === PROMPT.DESK) act = ACT.WATCH;
+    else if (snap && snap.ask > 0) { sfx.beep(false); } else act = ACT.ASK;
+  }
+  if (e.code === 'Space' && g) act = ACT.WHISTLE;
   if (e.code === 'F3' || e.code === 'KeyP') $('fps').hidden = !$('fps').hidden;
 });
 addEventListener('keyup', (e) => down.delete(e.code));
 addEventListener('blur', () => down.clear());
 canvas.addEventListener('mousedown', (e) => {
-  unlock(); drag = true;
-  if (document.pointerLockElement === canvas) { if (e.button === 0 && mine()?.guard && state?.phase === PHASE.PLAY) act = ACT.WHISTLE; return; }
+  unlock(); drag = true; if (overlay) return;
+  if (spectating()) { const l = mates(); follow = follow + 1 >= l.length ? -1 : follow + 1; return; }
+  if (watching()) { tv = (tv + 1) % CCTV.length; return; }
+  if (document.pointerLockElement === canvas) { if (e.button === 0 && amGuard() && isLive(state?.phase ?? 0)) act = ACT.WHISTLE; return; }
   if (state) try { (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => { /* not allowed here: dragging still works */ }); } catch { /* same */ }
 });
 addEventListener('mouseup', () => (drag = false));
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas && !drag) return;
-  camYaw -= Math.max(-120, Math.min(120, e.movementX)) * 0.0026; camPitch = Math.max(0.12, Math.min(1.25, camPitch + Math.max(-120, Math.min(120, e.movementY)) * 0.0022));
+  const c = (v: number) => Math.max(-120, Math.min(120, v)) * (opt.sens / 100);
+  camYaw -= c(e.movementX) * 0.0026; camPitch = Math.max(-0.12, Math.min(0.62, camPitch + c(e.movementY) * 0.0022));
 });
-const held = (...c: string[]) => c.some((k) => down.has(k));
+const held = (...c: string[]) => c.some((x) => down.has(x));
 function readInput(): Input {
   const f = +held('KeyW', 'ArrowUp') - +held('KeyS', 'ArrowDown'), r = +held('KeyD', 'ArrowRight') - +held('KeyA', 'ArrowLeft');
   let mx = 0, mz = 0;
   if (f || r) { const a = camYaw + Math.atan2(-r, f); mx = Math.round(Math.sin(a) * 127); mz = Math.round(Math.cos(a) * 127); }
-  const i = { mx, mz, btn: (held('ShiftLeft', 'ShiftRight') ? BTN_RUN : 0) | (held('KeyE') ? BTN_WORK : 0), act };
+  const i = { mx, mz, btn: (held('ShiftLeft', 'ShiftRight') ? BTN_RUN : 0) | (held('KeyE') && !amGuard() ? BTN_WORK : 0), act };
   act = 0; return i;
 }
+const mates = () => (state?.players ?? []).filter((x) => x.ent && x.pid !== me && actors.has(x.ent) && !x.guard);
+
+// ---------- camera ----------
+const focus = new THREE.Vector3(14, 0, 12), eye = new THREE.Vector3(), look = new THREE.Vector3(14, 1.35, 12), v3 = new THREE.Vector3();
+let arm = 4.4, inShelf = 0, camCut = true;
+const TALL = BOXES.filter((b) => b.h > 1.5);
+/** Third person at head height. The view never climbs over the shelves: turn a corner to see round it. */
+function chase(x: number, z: number, yaw: number, pitch: number, want: number, dt: number) {
+  const cp = Math.cos(pitch), bx = -Math.sin(yaw) * cp, bz = -Math.cos(yaw) * cp, by = Math.sin(pitch), y0 = 1.32;
+  let hard = want, soft = want, buried = 0;
+  for (let d = 0.3; d <= want; d += 0.1) {
+    const px = x + bx * d, pz = z + bz * d, py = Math.min(2.72, y0 + by * d);
+    if (Math.abs(px) > HALF_W - 0.25 || Math.abs(pz) > HALF_D - 0.25) { hard = Math.max(0.7, d - 0.1); break; }
+    if (soft === want && TALL.some((b) => py < b.h + 0.1 && px > b.x0 - 0.14 && px < b.x1 + 0.14 && pz > b.z0 - 0.14 && pz < b.z1 + 0.14)) soft = d - 0.12;
+  }
+  const aim = Math.min(hard, Math.max(2.1, soft)); if (aim > soft + 0.05) buried = 1;
+  arm += (aim - arm) * (1 - Math.exp(-dt * (aim < arm ? 16 : 3.2))); if (arm > hard) arm = hard;
+  inShelf += (buried - inShelf) * (1 - Math.exp(-dt * 9));
+  eye.set(x + bx * arm, Math.max(0.35, Math.min(2.72, y0 + by * arm)), z + bz * arm); look.set(x, y0 + 0.05, z);
+}
+const SPEC = { x: 0, z: 0 };
 
 // ---------- every frame ----------
-const focus = new THREE.Vector3(6, 0, 4), tmp = { x: 0, z: 0, yaw: 0, mode: 0 }, v3 = new THREE.Vector3();
+const tmp = { x: 0, z: 0, yaw: 0, mode: 0 }, frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 2.2);
 const out: Input[] = []; let outFirst = 0;
 const tags = new Map<string, HTMLSpanElement>();
-function label(key: string, text: string, cls: string, x: number, y: number, z: number, used: Set<string>) {
-  v3.set(x, y, z).project(camera); if (v3.z > 1) return;
+function label(key: string, text: string, cls: string, x: number, y: number, z: number, used: Set<string>, edge = false) {
+  v3.set(x, y, z).project(camera); const behind = v3.z > 1; if (behind && !edge) return;
+  let sx = ((v3.x + 1) / 2) * innerWidth, sy = ((1 - v3.y) / 2) * innerHeight;
+  if (edge) { if (behind) { sx = innerWidth - sx; sy = innerHeight; if (Math.abs(v3.x) < 1) sx = v3.x > 0 ? 0 : innerWidth; } sx = Math.max(76, Math.min(innerWidth - 76, sx)); sy = Math.max(150, Math.min(innerHeight - 120, sy)); }
   let s = tags.get(key); if (!s) { s = document.createElement('span'); tags.set(key, s); $('labels').append(s); }
   if (s.textContent !== text) s.textContent = text; if (s.className !== cls) s.className = cls;
-  s.style.transform = `translate(${((v3.x + 1) / 2) * innerWidth}px,${((1 - v3.y) / 2) * innerHeight}px) translate(-50%,-100%)`; used.add(key);
+  s.style.transform = `translate(${sx}px,${sy}px) translate(-50%,-100%)`; used.add(key);
 }
-let last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, stepPhase = 0;
+const mapC = $<HTMLCanvasElement>('mini'), mapG = mapC.getContext('2d')!, mapBase = document.createElement('canvas'); mapC.width = mapBase.width = 432; mapC.height = mapBase.height = 306; drawMap(mapBase.getContext('2d')!, 432, 306);
+const MX = (x: number) => ((x + HALF_W) / (HALF_W * 2)) * 432, MZ = (z: number) => ((z + HALF_D) / (HALF_D * 2)) * 306;
+function minimap(now: number) {
+  const g = mapG, guard = amGuard(); g.drawImage(mapBase, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle';
+  const dot = (x: number, z: number, r: number, c: string, t = '') => { g.fillStyle = '#fff'; g.beginPath(); g.arc(MX(x), MZ(z), r + 3, 0, 7); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(MX(x), MZ(z), r, 0, 7); g.fill(); if (t) { g.fillStyle = '#fff'; g.font = `800 ${r * 1.7}px "Baloo 2"`; g.fillText(t, MX(x), MZ(z) + 1.5); } };
+  if (!guard && state) { STATIONS.forEach((s, i) => { if (i < 7 && !((snap!.done >> i) & 1)) { const m = i === ST.MANNEQUIN ? world.mannequin : s; dot(m.x, m.z, 12, '#e8483f', String(i + 1)); } }); for (const p of state.players) { const a = p.pid !== me && p.ent ? actors.get(p.ent) : null; if (a && !p.guard) dot(a.x, a.z, 8, '#1f8f84'); } }
+  for (const p of pins) { g.strokeStyle = '#e8483f'; g.lineWidth = 6; g.beginPath(); g.arc(MX(p.x), MZ(p.z), 12 + ((now * 22) % 20), 0, 7); g.stroke(); dot(p.x, p.z, 9, '#e8483f', '!'); }
+  const a = actors.get(selfId); if (a) { g.save(); g.translate(MX(a.x), MZ(a.z)); g.rotate(Math.PI - a.yaw); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -17); g.lineTo(12, 13); g.lineTo(-12, 13); g.fill(); g.fillStyle = guard ? '#2c5fae' : '#33241f'; g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 9); g.lineTo(-7, 9); g.fill(); g.restore(); }
+}
+const put = (id: string, h: string) => { const e = $(id); if (e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; } };
+const tips = new Set<string>(); let zone = '', zoneT = 0, lastKey = 0, wasDark = false;
+function hud(now: number) {
+  const s = snap!, st = state!, p = mine(), ph = st.phase, live = isLive(ph), g = !!p?.guard, self = actors.get(selfId), t = Math.ceil(s.time);
+  put('timer', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); $('timer').className = (ph === PHASE.PLAY && t <= 30) || ph === PHASE.ESCAPE ? 'low' : '';
+  const n = STATIONS.filter((_, i) => (s.done >> i) & 1).length, pips = Array.from({ length: st.quota }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
+  put('quota', ph === PHASE.PREP ? 'Hóa trang' : ph === PHASE.ESCAPE ? (g ? `Chặn cửa ra! Còn ${s.whistles} còi` : 'Ra cửa đi, đừng chạy!') : `<span>${g ? 'Bị phá' : 'Việc xấu'}</span><span class="pips">${pips}</span><span>${s.whistles} còi</span>`);
+  let h = ''; const bar = s.progress > 0 ? `<div class="bar"><i style="width:${s.progress * 100}%"></i></div>` : '', chip = (x: string) => `<span class="p">${x}</span>`;
+  if (live && self && !g) {
+    const o = s.target, carry = !!(pred.body?.load), belly = pred.body?.load === 1;
+    if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}`) + bar;
+    else if (o === PROMPT.PARTNER) h = chip('Cần thêm một người khiêng. Giữ E và chờ đồng đội!');
+    else if (o === PROMPT.DROP) h = chip(`${k('E')} Giữ để nhét gà vào tủ`) + bar;
+    else if (o === PROMPT.DOOR) h = chip(`${k('E')} Chui qua cửa kho`); else if (o === PROMPT.DRESS) h = chip(`${k('E')} Thay đồ khác`);
+    else if (carry) h = belly ? chip('Mang gà tới tủ gửi đồ. Đi bộ thôi!') : chip('Khiêng tới quầy thu ngân, đừng đi xa nhau quá');
+    if (s.pass) h += `<br>${chip(`${k('Q')} ${s.pass === 1 ? 'Dúi con gà cho người này' : 'Lấy con gà'}`)}`;
+  } else if (live && self && g) {
+    if (watching()) h = chip(`${k('E')} đổi camera, ${k('WASD')} rời bàn`); else if (s.target === PROMPT.DESK) h = chip(`${k('E')} Xem camera an ninh`);
+    else if (s.target) h = chip(`${s.ask > 0 ? `Hỏi thăm sau ${s.ask} giây` : `${k('E')} Hỏi thăm`} &nbsp; ${k('Chuột trái')} Bắt`);
+  } else if (ph === PHASE.PREP && !g) h = chip('Bạn là người có vòng trắng dưới chân. Đi đứng như mọi vị khách khác!');
+  put('prompt', h);
+  // loudspeaker
+  const ev = s.ev && live ? EVENTS[s.ev] : null; $('event').hidden = !ev;
+  if (ev) { put('event', `<b>${ev.name}</b><span>${s.evWarn ? 'Chuẩn bị…' : g ? 'Xem ai làm khác đám đông' : ev.actor}</span><div class="bar"><i></i></div>`); ($('event').querySelector('.bar i') as HTMLElement).style.width = `${s.evWarn ? 100 : Math.min(100, (s.evT / evTotal) * 100)}%`; }
+  $('event').classList.toggle('warn', s.evWarn);
+  // answer, quick!
+  $('qte').hidden = !s.key || g; if (s.key && !g) { if (s.key !== lastKey) sfx.prompt(); const kind = self && modes.get(selfId) === MODE.ASKED ? `để ${KEYNAME[s.key]}` : s.ev === EV.DANCE ? 'để nhảy theo' : 'để tạo dáng'; put('qte', `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="c" cx="60" cy="60" r="52" pathLength="100"/></svg><b>${s.key}</b><span>${kind}</span>`); ($('qte').querySelector('.c') as SVGElement).style.strokeDashoffset = String(100 - s.keyT * 100); }
+  lastKey = s.key;
+  $('watched').hidden = !(s.watched && live && !g);
+  $('cctv').hidden = !watching(); if (watching()) put('cctv', `<b>CAM ${tv + 1}</b><span>${CCTV[tv].name}</span><i>REC</i>`);
+  const zn = self && live ? zoneAt(self.x, self.z) : null; if (zn && zn.id !== zone) { zone = zn.id; zoneT = now; put('zone', `<b>${zn.name}</b><span>${zn.hint}</span>`); } else if (!zn) zone = '';
+  $('zone').classList.toggle('on', !!zn && now - zoneT < 3.6 && !ev);
+  const dark = s.ev === EV.DARK && !s.evWarn; if (dark !== wasDark) { sfx.lights(!dark); wasDark = dark; }
+  minimap(now);
+}
+
+let last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, chatT = 0, workT = 0;
+const steps = new Map<number, number>();
+function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number) {
+  let dx = x - a.x, dz = z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
+  a.x = x; a.z = z; a.yaw = yaw; a.paper = !!(flag & 2);
+  a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7 });
+}
+const newActor = (id: number, info: EntInfo, t: typeof tmp): Actor => { const a: Actor = { x: t.x, z: t.z, yaw: t.yaw, look: info.look, guard: info.guard, anim: new Animator(id * 0.618 + 0.1) }; a.anim.yawPrev = t.yaw; return a; };
 export function frame(nowMs: number, draw = true) {
   const now = nowMs / 1000, dt = Math.max(0, Math.min(0.25, now - last)); last = now;
   avg += (dt - avg) * 0.05;
   // Too slow for this machine? Draw fewer pixels rather than fewer frames.
-  slow = avg > 1 / 48 ? slow + dt : 0; if (slow > 2 && ratio > 0.8) { ratio = Math.max(0.75, ratio * 0.82); resize(); slow = 0; avg = 1 / 60; }
+  slow = avg > 1 / 48 ? slow + dt : 0; if (slow > 2 && ratio > 0.6) { ratio = Math.max(0.55, ratio * 0.82); resize(); slow = 0; avg = 1 / 60; }
 
   const sent = link ? pred.step(dt, readInput) : null;
   if (sent) { if (!out.length) outFirst = sent.first; out.push(...sent.inputs); if (out.length >= 3) { link!.bin(encodeInputs(outFirst, out.splice(0, 30))); out.length = 0; } }
   time.advance(now, dt);
+  const ph = state?.phase ?? -1, live = isLive(ph);
 
-  crowd.begin();
+  // replay of whistle moments, during the reveal
+  if (ph === PHASE.REVEAL && !replay && queue.length) { const clip = queue.shift()!; if (clip.frames.length > 10) { const tl = new Timeline(); tl.frames = clip.frames; tl.clock = clip.frames[0].t; replay = { clip, tl, actors: new Map() }; camCut = true; } }
+  if (replay) { replay.tl.clock += dt * 0.85; if (replay.tl.clock > replay.clip.frames.at(-1)!.t + 0.4) { replay = null; camCut = true; } }
+
   for (const [id, info] of ents) {
     const own = id === selfId && pred.body;
     if (own) pred.view(tmp); else if (!time.sample(id, tmp)) continue;
-    let a = actors.get(id);
-    if (!a) { a = { x: tmp.x, z: tmp.z, yaw: tmp.yaw, look: info.look, guard: info.guard, anim: new Animator(id * 0.618 + 0.1) }; a.anim.yawPrev = tmp.yaw; actors.set(id, a); }
-    let dx = tmp.x - a.x, dz = tmp.z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
-    a.x = tmp.x; a.z = tmp.z; a.yaw = tmp.yaw;
-    a.anim.update(dt, tmp.mode, dx, dz, tmp.yaw);
-    crowd.draw(a);
+    let a = actors.get(id); if (!a) actors.set(id, (a = newActor(id, info, tmp))); a.look = info.look;
+    drawActor(a, dt, tmp.mode, flags.get(id) ?? 0, tmp.x, tmp.z, tmp.yaw); modes.set(id, tmp.mode);
+    if (tmp.mode === MODE.FALL && a.anim.tm[MODE.FALL] < dt * 1.5 && inWet(a)) sfx.slip(a.x, a.z);
   }
-  for (const id of actors.keys()) if (!ents.has(id)) actors.delete(id);
-  crowd.flush();
+  for (const id of actors.keys()) if (!ents.has(id)) { actors.delete(id); modes.delete(id); steps.delete(id); }
+  if (replay) for (const [id, info] of replay.clip.ents) { if (!replay.tl.sample(id, tmp)) continue; let a = replay.actors.get(id); if (!a) replay.actors.set(id, (a = newActor(id, info, tmp))); drawActor(a, dt * 0.85, tmp.mode, 0, tmp.x, tmp.z, tmp.yaw); }
 
   // camera
-  const self = actors.get(selfId), spectate = !self;
-  if (self) { focus.x = self.x; focus.z = self.z; const s = Math.floor(self.anim.phase * 2); if (s !== stepPhase) { stepPhase = s; if (self.anim.speed > 0.8) sfx.step(self.anim.speed > 3 ? 0.16 : 0.07); } }
-  else { const k = 1 - Math.exp(-dt * 2); focus.x += (0 - focus.x) * k; focus.z += (0 - focus.z) * k; if (!state) camYaw += dt * 0.08; }
-  const dist = spectate ? 19 : 6, pitch = spectate ? Math.max(0.7, camPitch) : camPitch, fy = spectate ? 0 : 1.15;
-  camera.position.set(focus.x - Math.sin(camYaw) * Math.cos(pitch) * dist, fy + Math.sin(pitch) * dist, focus.z - Math.cos(camYaw) * Math.cos(pitch) * dist);
-  camera.lookAt(focus.x, fy, focus.z);
-  camera.updateMatrixWorld();
-  v3.set(focus.x, 0.8, focus.z).project(camera);
-  const pw = innerWidth * ratio, ph = innerHeight * ratio;
-  hole.uHole.value.set(((v3.x + 1) / 2) * pw, ((v3.y + 1) / 2) * ph, spectate ? 0 : ph * 0.19, dist);
+  const self = actors.get(selfId), cctv = watching() && live, spec = spectating(); let overview = false; camT += dt;
+  hole.uHole.value.z = 0; let fov = 55;
+  if (replay) { chase(replay.clip.x, replay.clip.z, 0.9 + camT * 0.16, 0.24, 4.6, camCut ? 1 : dt); }
+  else if (ph === PHASE.REVEAL) { const w = (state!.players.find((p) => p.ent && actors.has(p.ent) && p.guard === (result?.winner === 'guard')) ?? state!.players.find((p) => p.ent && actors.has(p.ent))), a = w && actors.get(w.ent); if (a) chase(a.x, a.z, camT * 0.3, 0.2, 4.2, dt); }
+  else if (cctv) { const c = CCTV[tv]; eye.set(c.x, c.y, c.z); look.set(c.tx + Math.sin(now * 0.35) * 1.6, 0.6, c.tz); fov = 66; camCut = true; }
+  else if (spec || !state || (!self && ph !== PHASE.PREP)) {
+    const l = mates(); if (follow >= l.length) follow = -1;
+    if (spec && follow >= 0) { const a = actors.get(l[follow].ent)!; chase(a.x, a.z, camYaw, camPitch, 4.4, dt); }
+    else { overview = true; if (!state) { const u = now * 0.05; eye.set(Math.sin(u) * 19, 15.5, Math.cos(u) * 17 + 4); look.set(0, 0, -1); } else { eye.set(SPEC.x - Math.sin(camYaw) * 18, 27, SPEC.z - Math.cos(camYaw) * 18); look.set(0, 0, 0); } fov = 52; }
+  } else if (self) {
+    chase(self.x, self.z, camYaw, camPitch, 4.4, camCut ? 1 : dt); camCut = false;
+    hole.uHole.value.z = innerHeight * ratio * (0.2 + inShelf * 1.6);
+  }
+  if (spec && follow >= 0) hole.uHole.value.z = innerHeight * ratio * (0.2 + inShelf * 1.6);
+  if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  camera.position.copy(eye); camera.lookAt(look); camera.updateMatrixWorld();
+  focus.set(self && !spec && !replay ? self.x : look.x, 0, self && !spec && !replay ? self.z : look.z); if (cctv) focus.set(look.x, 0, look.z);
+  v3.set(look.x, 0.8, look.z).project(camera); const u = hole.uHole.value; u.x = ((v3.x + 1) / 2) * innerWidth * ratio; u.y = ((v3.y + 1) / 2) * innerHeight * ratio; u.w = eye.distanceTo(look);
+  listen(focus.x, focus.z, camYaw);
 
-  ring.visible = !!self; if (self) { ring.position.x = self.x; ring.position.z = self.z; }
+  frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const cast = replay ? replay.actors : actors; let shown = 0;
+  for (const [id, a] of cast) { ball.center.set(a.x, 0.8, a.z); if (!frustum.intersectsSphere(ball)) continue; if (Math.hypot(a.x - eye.x, a.z - eye.z) < 0.95 && eye.y < 2) continue; // somebody is standing in the lens
+     crowd.draw(a); shown++; }
+  crowd.flush();
+  ring.visible = !!self && !replay && !cctv && (live || ph === PHASE.PREP || ph === PHASE.LOBBY); if (self) { ring.position.x = self.x; ring.position.z = self.z; }
+
+  const s = snap, guardA = [...actors.values()].find((a) => a.guard) ?? null;
+  const star = s?.ev === EV.STAR ? [...actors.entries()].find(([id]) => (flags.get(id) ?? 0) & 4)?.[1] ?? null : null;
+  const ctx: Ctx = { dt, now, done: s && state && (live || ph === PHASE.REVEAL) ? s.done : 0, playing: live, escape: ph === PHASE.ESCAPE || ph === PHASE.REVEAL && !!s && s.done > 0 && result?.winner === 'actors', ev: live && s ? s.ev : 0, evWarn: !!s?.evWarn, sale: live && s?.ev === EV.SALE ? sale : null, star, guard: guardA, actors, modes, watched: !!s?.watched, focus, overview };
+  world.update(ctx);
+
+  // sounds of people nearby
+  for (const [id, a] of actors) {
+    const f = Math.floor(a.anim.phase * 2); if (steps.get(id) === f) continue; steps.set(id, f);
+    if (a.anim.speed > 0.8 && Math.hypot(a.x - focus.x, a.z - focus.z) < (id === selfId ? 99 : 7)) sfx.step(a.x, a.z, a.anim.speed > 3, inWet(a));
+  }
+  if (now - workT > 0.36) { workT = now; for (const [id, m] of modes) if (isWork(m)) { const a = actors.get(id); if (a) sfx.work(m - MODE.GRAB, a.x, a.z); } }
+  if (now > chatT && actors.size) { chatT = now + 0.7 + Math.random() * 1.8; const l = [...actors.entries()].filter(([, a]) => Math.hypot(a.x - focus.x, a.z - focus.z) < 6 && !a.guard); if (l.length) { const [id, a] = l[Math.floor(Math.random() * l.length)]; sfx.mumble(a.x, a.z, id); } }
+  play(ph === PHASE.ESCAPE ? 'chase' : s && (s.done >> ST.MUSIC) & 1 && (live || ph === PHASE.REVEAL) ? 'party' : s && s.ev === EV.DARK && !s.evWarn && live ? 'off' : 'shop');
 
   // labels, markers, HUD
   const used = new Set<string>(), p = mine();
   if (state && snap) {
-    const secret = state.phase === PHASE.PREP || state.phase === PHASE.PLAY;
-    for (const pl of state.players) { const a = pl.ent && pl.pid !== me ? actors.get(pl.ent) : null; if (a) label('p' + pl.pid, pl.name, secret && !pl.guard ? 'mate' : '', a.x, 1.72 + Math.max(0, a.anim.pose[P.rootY]), a.z, used); }
-    if (p?.guard && snap.target && snap.target < 200) { const a = actors.get(snap.target); if (a) label('mark', '!', 'mark', a.x, 1.62, a.z, used); }
-    markers.forEach((m, i) => { m.visible = secret && !p?.guard && !((snap!.done >> i) & 1); m.position.y = 2.15 + Math.sin(now * 2.2 + i) * 0.05; });
+    const hidden = ph === PHASE.PREP || live;
+    if (replay) label('re', replay.clip.text, replay.clip.wrong ? 'bad' : 'good', replay.clip.x, 2.2, replay.clip.z, used);
+    else for (const pl of state.players) { const a = pl.ent && pl.pid !== me ? actors.get(pl.ent) : null; if (a && !cctv && !(pl.guard && self && live && (Math.hypot(a.x - self.x, a.z - self.z) > 13 || !lineClear(a.x, a.z, self.x, self.z, 0.02)))) label('p' + pl.pid, pl.name, hidden && !pl.guard ? 'mate' : ph === PHASE.REVEAL && !pl.guard ? 'mate big' : '', a.x, 1.78 + Math.max(0, a.anim.pose[P.rootY]), a.z, used); }
+    if (p?.guard && live && !cctv && snap.target && snap.target < 200) { const a = actors.get(snap.target); if (a) label('mark', '!', 'mark', a.x, 1.66, a.z, used); }
+    if (self && live && !p?.guard) {
+      const b = pred.body, far = (x: number, z: number) => Math.round(Math.hypot(x - self.x, z - self.z));
+      if (ph === PHASE.ESCAPE) label('goal', `Lối ra ${far(EXIT.x, EXIT.z)} m`, 'goal', EXIT.x, 2.4, EXIT.z, used, true);
+      else if (b?.load === 1) label('goal', `Tủ gửi đồ ${far(CHICKEN_DROP.x, CHICKEN_DROP.z)} m`, 'goal', CHICKEN_DROP.x, 2, CHICKEN_DROP.z, used, true);
+      else if (b?.load === 2) label('goal', `Thu ngân ${far(MANNEQUIN_DROP.x, MANNEQUIN_DROP.z)} m`, 'goal', MANNEQUIN_DROP.x, 2, MANNEQUIN_DROP.z, used, true);
+      else if (ctx.sale) label('goal', `Giảm giá ${far(ctx.sale.x, ctx.sale.z)} m`, 'goal', ctx.sale.x, 2.6, ctx.sale.z, used, true);
+      else if (star && star !== self) label('goal', 'Người nổi tiếng', 'goal', star.x, 2.3, star.z, used, true);
+      for (const d of DOORS) if (Math.hypot(d.x - self.x, d.z - self.z) < 9 && !b?.load) label('d' + d.z, 'Cửa kho', 'small', d.x, 2.35, d.z, used);
+    }
+    pins = pins.filter((x) => x.until > now); if (live && p?.guard && !cctv) pins.forEach((x, i) => label('pin' + i, x.text, 'bad', x.x, 2.3, x.z, used, true));
+    markers.forEach((m, i) => {
+      m.visible = i < 7 && live && !p?.guard && !((snap!.done >> i) & 1) && !(i === ST.CHICKEN && world.chicken === 1) && !(i === ST.MANNEQUIN && world.mannequin.s === 'carry');
+      if (!m.visible) return; if (i === ST.MANNEQUIN) { m.position.x = world.mannequin.x; m.position.z = world.mannequin.z; }
+      const d = m.position.distanceTo(camera.position); m.position.y = 2.25 + Math.sin(now * 2.2 + i) * 0.05; m.scale.setScalar(overview ? 1.6 : Math.max(0.42, Math.min(1.5, d * 0.055))); m.material.opacity = d > 14 && !overview ? 0.55 : 1;
+    });
     if (now - lastHud > 0.08) {
-      lastHud = now;
-      const t = Math.ceil(snap.time); $('timer').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; $('timer').className = state.phase === PHASE.PLAY && t <= 30 ? 'low' : '';
-      const n = STATIONS.filter((_, i) => (snap!.done >> i) & 1).length;
-      $('quota').textContent = state.phase === PHASE.PREP ? 'Hóa trang' : p?.guard ? `Còn ${snap.whistles} còi, bị phá ${n}/${state.quota}` : `Việc xấu ${n}/${state.quota}, bảo vệ còn ${snap.whistles} còi`;
-      let h = '';
-      if (state.phase === PHASE.PLAY && !p?.guard && !p?.caught && snap.target >= 200) h = snap.calm > 0 ? `<span class="p">Bảo vệ đang cảnh giác, giả vờ mua sắm ${snap.calm} giây</span>` : `<span class="p"><kbd>E</kbd> Giữ để: ${STATIONS[snap.target - 200].doing}</span>${snap.progress > 0 ? `<div class="bar"><i style="width:${snap.progress * 100}%"></i></div>` : ''}`;
-      if (state.phase === PHASE.PREP && !p?.guard) h = '<span class="p">Bạn là nhân vật ở giữa màn hình. Hãy đi đứng như mọi vị khách khác!</span>';
-      if ($('prompt').innerHTML !== h) $('prompt').innerHTML = h;
-      if (!$('fps').hidden) $('fps').textContent = `${(1 / avg).toFixed(0)} fps  x${ratio.toFixed(2)}\nđệm ${(time.delay * 1000).toFixed(0)} ms\nvẽ ${renderer.info.render.calls} lệnh`;
+      lastHud = now; hud(now);
+      if (!$('fps').hidden) $('fps').textContent = `${(1 / avg).toFixed(0)} fps  x${ratio.toFixed(2)}\nđệm ${(time.delay * 1000).toFixed(0)} ms\nvẽ ${renderer.info.render.calls} lệnh, ${(renderer.info.render.triangles / 1000).toFixed(0)}k\n${shown} người`;
     }
   } else markers.forEach((m) => (m.visible = false));
-  for (const [k, s] of tags) if (!used.has(k)) { s.remove(); tags.delete(k); }
+  for (const [key, el] of tags) if (!used.has(key)) { el.remove(); tags.delete(key); }
   if (draw) renderer.render(scene, camera);
 }
-menu();
+menu(); void starAt;
 // Hooks for automated checks (frame-by-frame capture).
 const w = window as unknown as Record<string, unknown>;
-w.__game = { frame, actors, time, pred, get state() { return state; }, get snap() { return snap; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, Animator };
+w.__game = { frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, eye, look };
 if (!q.has('manual')) renderer.setAnimationLoop((t) => frame(t));
