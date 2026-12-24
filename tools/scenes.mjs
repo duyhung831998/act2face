@@ -32,8 +32,8 @@ export const scenes = {
   gcatch: { set: () => { const g = __sim.players[0].ent, n = __sim.players[1].ent; n.x = 12.3; n.z = 12.5; n.mode = 0; g.x = 11; g.z = 12.5; g.yaw = 1.57; g.mode = 0; __sim.ents.forEach((q) => { if (q !== g && q !== n && Math.hypot(q.x - 12, q.z - 12.5) < 2.2) q.z = 9; }); dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); }, t: 0.35 },
   gcatch2: { set: () => 0, t: 0.5 },
   gcatch3: { set: () => 0, t: 1.2 },
-  rep1: { set: () => { __sim.endRound('guard', 'Hết giờ mà phe Diễn chưa phá đủ'); }, t: 1.0 },
+  rep1: { set: () => { __sim.endRound('guard', 'Hết giờ mà phe Phá Hoại chưa phá đủ'); }, t: 1.0 },
   rep2: { set: () => 0, t: 1.6 },
-  greveal: { set: () => { __sim.endRound('guard', 'Hết giờ mà phe Diễn chưa phá đủ'); }, t: 4 },
+  greveal: { set: () => { __sim.endRound('guard', 'Hết giờ mà phe Phá Hoại chưa phá đủ'); }, t: 4 },
   greveal2: { set: () => 0, t: 3.5 },
 };

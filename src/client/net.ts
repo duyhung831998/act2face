@@ -13,20 +13,23 @@ function delayed(lag: number, jitter: number) {
     setTimeout(fn, last - performance.now());
   };
 }
-export function online(room: string, name: string, h: Handlers, lag: number, jitter: number): Link {
-  const inn = delayed(lag / 2, jitter), out = delayed(lag / 2, jitter), key = 'dien-sau:' + room;
-  let ws: WebSocket, dead = false, tries = 0;
+/** pub is set by whoever opens the room; taken() is called if that code is already in use. */
+export function online(room: string, name: string, h: Handlers, lag: number, jitter: number, pub?: boolean, taken?: () => void): Link {
+  const inn = delayed(lag / 2, jitter), out = delayed(lag / 2, jitter), key = 'ke-pha-hoai:' + room;
+  let ws: WebSocket, dead = false, tries = 0, inside = false;
   const open = () => {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${room}`);
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { tries = 0; h.status(''); ws.send(JSON.stringify({ t: 'hello', name, token: sessionStorage.getItem(key) ?? undefined })); };
+    ws.onopen = () => { tries = 0; h.status(''); ws.send(JSON.stringify({ t: 'hello', name, token: sessionStorage.getItem(key) ?? undefined, pub, make: pub !== undefined && !inside })); };
     ws.onmessage = (e) => inn(() => {
       if (typeof e.data !== 'string') return h.snap(decodeSnap(e.data));
       const m = JSON.parse(e.data) as ServerMsg;
-      if (m.t === 'you') sessionStorage.setItem(key, m.token);
+      if (m.t === 'you') { inside = true; sessionStorage.setItem(key, m.token); }
+      if (m.t === 'state') pub = m.pub; // if the server restarts, whoever reconnects first opens the room again
       h.msg(m);
     });
     ws.onclose = (e) => {
+      if (e.code === 4002 && !dead) { dead = true; taken?.(); return; }
       if (dead || e.code === 4000 || e.code === 4001) { dead = true; if (e.code === 4000) h.status('Phòng này đang mở ở tab khác.'); return; }
       h.status('Mất kết nối, đang vào lại…'); setTimeout(open, Math.min(5000, 500 * 2 ** tries++));
     };

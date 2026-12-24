@@ -18,14 +18,14 @@ export const PROMPT = { STATION: 200, DROP: 210, DOOR: 211, PARTNER: 212, DESK: 
 
 export interface Look { skin: number; shirt: number; pants: number; hair: number; hairColor: number; extra: number; size: number; pattern: number; skirt: boolean; basket: boolean }
 export interface EntInfo { id: number; look: Look; guard: boolean }
-export interface PlayerInfo { pid: number; name: string; score: number; ent: number; guard: boolean; caught: boolean; escaped: boolean; bot: boolean; host: boolean; online: boolean }
+export interface PlayerInfo { pid: number; name: string; score: number; ent: number; guard: boolean; caught: boolean; escaped: boolean; late: boolean; bot: boolean; host: boolean; online: boolean }
 export interface MannequinState { s: 'home' | 'carry' | 'down' | 'done'; a: number; b: number; x: number; z: number }
 export interface Award { name: string; title: string; detail: string }
 
 /** Control messages, server to client (JSON). Movement goes in binary snapshots. */
 export type ServerMsg =
   | { t: 'you'; pid: number; token: string }
-  | { t: 'state'; phase: number; round: number; rounds: number; players: PlayerInfo[]; quota: number }
+  | { t: 'state'; phase: number; round: number; rounds: number; players: PlayerInfo[]; quota: number; pub: boolean }
   | { t: 'ents'; ents: EntInfo[]; self: number }
   | { t: 'world'; chicken: number; mannequin: MannequinState }
   | { t: 'mission'; text: string; done: boolean }
@@ -35,8 +35,10 @@ export type ServerMsg =
   | { t: 'result'; winner: 'actors' | 'guard'; reason: string; awards: Award[] }
   | { t: 'error'; text: string };
 export type ClientMsg =
-  | { t: 'hello'; name: string; token?: string }
-  | { t: 'start' } | { t: 'bot' } | { t: 'nobot' } | { t: 'lobby' } | { t: 'pick'; n: number };
+  | { t: 'hello'; name: string; token?: string; pub?: boolean; make?: boolean }
+  | { t: 'start' } | { t: 'bot' } | { t: 'nobot' } | { t: 'lobby' } | { t: 'pick'; n: number } | { t: 'pub'; on: boolean };
+/** A line on the list of public rooms. */
+export interface RoomInfo { code: string; host: string; players: number; max: number; playing: boolean }
 
 /** flags: 1 chicken bulge, 2 paper on back, 4 spotlight, 8 carrying mannequin, 16.. cheeks (0-7) */
 export interface SnapEnt { id: number; x: number; z: number; yaw: number; mode: number; vx: number; vz: number; flags: number }

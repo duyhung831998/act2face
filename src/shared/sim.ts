@@ -6,7 +6,7 @@ import { aim, Brain, pick, pose, shopper, type Rng } from './brain.ts';
 import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg } from './protocol.ts';
 
 export const RULES = {
-  crowd: 46, maxPlayers: 5, prep: 8, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
+  crowd: 46, maxPlayers: 5, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
   quota: (actors: number) => [0, 3, 4, 5, 6][Math.min(4, actors)],
   whistles: (actors: number) => actors + 2,
   whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 10, askTime: 1.7, npcFlub: 0.12, doorCool: 20, dressCool: 30,
@@ -21,7 +21,7 @@ interface Ent extends Body {
   chicken: boolean; cheeks: number; prompt: Prompt | null; sticker: boolean; star: boolean; goneT: number; dress: boolean;
 }
 interface Player {
-  pid: number; token: string; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; guard: boolean;
+  pid: number; token: string; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; late: boolean; guard: boolean;
   ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean; working: boolean; doorAt: number; dressAt: number;
   mission: number; missionAt: number; chase: Ent | null; react: number; helps: boolean;
   secret: Secret | null; stats: Stats; heat: number;
@@ -43,6 +43,7 @@ export class Sim {
   time = 0;
   round = 0;
   order: number[] = [];
+  pub = false; // listed for strangers to join?
   firstGuard = 0; // practice mode lets you choose your role
   done = 0;
   quota = 0;
@@ -82,12 +83,13 @@ export class Sim {
     const p = this.addPlayer(cleanName(name) || `Khách ${this.nextPid}`, false);
     this.out.json(p.pid, { t: 'you', pid: p.pid, token: p.token });
     if (this.phase === PHASE.LOBBY) this.spawnLobby(p);
+    else { p.late = p.caught = true; if (this.phase !== PHASE.FINAL) this.order.push(p.pid); } // watches this round, plays from the next one and gets a turn as the guard
     this.sendEnts(); this.sendState(); this.sendWorld(p);
     return p.pid;
   }
   private addPlayer(name: string, bot: boolean): Player {
     const p: Player = { pid: this.nextPid++, token: Array.from({ length: 4 }, () => Math.floor(this.rng() * 1e9).toString(36)).join(''), name, score: 0, bot, online: !bot,
-      caught: false, escaped: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, doorAt: 0, dressAt: 0,
+      caught: false, escaped: false, late: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, doorAt: 0, dressAt: 0,
       mission: -1, missionAt: 0, chase: null, react: 0, helps: false, secret: null, stats: newStats(), heat: 0 };
     this.players.push(p);
     return p;
@@ -114,11 +116,12 @@ export class Sim {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'pick') {
       const p = this.players.find((q) => q.pid === pid);
-      if (p?.caught && this.phase === PHASE.PLAY && this.chosen < 0 && (m.n === 0 || m.n === 1) && this.options.length === 2) { this.chosen = m.n; this.sendPick(); }
+      if (p?.caught && !p.late && this.phase === PHASE.PLAY && this.chosen < 0 && (m.n === 0 || m.n === 1) && this.options.length === 2) { this.chosen = m.n; this.sendPick(); }
       return;
     }
     if (this.host?.pid !== pid) return;
-    if (m.t === 'bot' && this.phase === PHASE.LOBBY && this.players.length < RULES.maxPlayers) {
+    if (m.t === 'pub') { if (this.pub !== (m.on === true)) { this.pub = m.on === true; this.sendState(); } }
+    else if (m.t === 'bot' && this.phase === PHASE.LOBBY && this.players.length < RULES.maxPlayers) {
       const name = BOT_NAMES.find((n) => !this.players.some((p) => p.name === n))!;
       this.spawnLobby(this.addPlayer(name, true)); this.sendEnts(); this.sendState();
     } else if (m.t === 'nobot' && this.phase === PHASE.LOBBY) {
@@ -153,7 +156,7 @@ export class Sim {
   private spawnLobby(p: Player) {
     if (p.ent) this.ents = this.ents.filter((e) => e !== p.ent);
     p.ent = this.spawn({ x: 10.5 + this.rng() * 7, z: 12.2 + this.rng() * 2.6, yaw: Math.PI }, { ...this.newLook(), shirt: (p.pid * 3) % 10 }, false, p.pid);
-    p.caught = p.escaped = p.guard = false; p.secret = null;
+    p.caught = p.escaped = p.late = p.guard = false; p.secret = null;
   }
   private resetWorld() {
     this.ents = []; this.taken.clear(); this.pending = null; this.done = 0; this.work.fill(0); this.chicken = 0; this.alarms = [];
@@ -190,7 +193,7 @@ export class Sim {
     let k = 0;
     const add = (pid: number, guard: boolean) => { this.nextId = ids.pop()!; return this.spawn(guard ? GUARD_SPAWN : place(), looks[k++ % looks.length], guard, pid); };
     for (const p of this.players) {
-      p.guard = p.pid === guardPid; p.caught = p.escaped = false; p.queue = []; p.primed = false; p.chase = null; p.mission = -1; p.helps = false; p.working = false; p.doorAt = p.dressAt = 0;
+      p.guard = p.pid === guardPid; p.caught = p.escaped = p.late = false; p.queue = []; p.primed = false; p.chase = null; p.mission = -1; p.helps = false; p.working = false; p.doorAt = p.dressAt = 0;
       p.missionAt = this.tickNo + 30 * (16 + this.rng() * 40); p.stats = newStats(); p.heat = 0;
       p.ent = add(p.pid, p.guard);
     }
@@ -233,7 +236,7 @@ export class Sim {
     };
     if (g && g.stats.wrong) out.push({ name: g.name, title: 'Bắt oan nhiều nhất', detail: `${g.stats.wrong} vị khách vô tội` });
     best((s) => s.flubs, 1, 'Diễn viên gỗ', (n) => `diễn hỏng ${n} lần`);
-    best((s) => s.near, 8, 'Diễn sâu nhất', (n) => `${Math.round(n)} giây ngay sát bảo vệ`);
+    best((s) => s.near, 8, 'Mặt dày nhất', (n) => `${Math.round(n)} giây ngay sát bảo vệ`);
     best((s) => s.pushes, 2, 'Đô vật siêu thị', (n) => `xô ngã ${n} người`);
     best((s) => s.tasks, 2, 'Trùm phá phách', (n) => `${n} việc xấu`);
     best((s) => s.ran, 12, 'Vội đi đâu thế', (n) => `chạy ${Math.round(n)} giây`);
@@ -288,7 +291,7 @@ export class Sim {
     if (this.phase === PHASE.PREP) {
       this.phase = PHASE.PLAY; this.time = RULES.play; this.dealOptions();
       this.sendEnts(); this.sendState(); this.all({ t: 'fx', kind: 'bell', x: 0, z: 0 });
-    } else if (this.phase === PHASE.PLAY) this.endRound('guard', 'Hết giờ mà phe Diễn chưa phá đủ');
+    } else if (this.phase === PHASE.PLAY) this.endRound('guard', 'Hết giờ mà phe Phá Hoại chưa phá đủ');
     else if (this.phase === PHASE.ESCAPE) this.finishEscape();
     else if (this.phase === PHASE.REVEAL) {
       while (this.round < this.order.length && !this.players.some((p) => p.pid === this.order[this.round])) this.round++;
@@ -552,7 +555,7 @@ export class Sim {
       this.ents = this.ents.filter((e) => e !== o);
       this.all({ t: 'fx', kind: 'caught', x: o.x, z: o.z, text: p.name });
       this.sendEnts(); this.sendState(); this.sendPick(p);
-      if (this.players.every((q) => q.guard || q.caught || q.escaped)) return this.players.some((q) => q.escaped) ? this.finishEscape() : this.endRound('guard', 'Cả phe Diễn đã bị tóm');
+      if (this.players.every((q) => q.guard || q.caught || q.escaped)) return this.players.some((q) => q.escaped) ? this.finishEscape() : this.endRound('guard', 'Cả phe Phá Hoại đã bị tóm');
     } else {
       setMode(o, MODE.ANGRY); o.brain.stop(100);
       if (gp) gp.stats.wrong++;
@@ -796,7 +799,7 @@ export class Sim {
     }
   }
   private sendSecret(p: Player) { if (p.online && p.secret) this.out.json(p.pid, { t: 'mission', text: p.secret.text, done: p.secret.done }); }
-  private sendPick(only?: Player) { for (const p of only ? [only] : this.players) if (p.online && p.caught && this.phase === PHASE.PLAY) this.out.json(p.pid, { t: 'pick', options: this.options, chosen: this.chosen }); }
+  private sendPick(only?: Player) { for (const p of only ? [only] : this.players) if (p.online && p.caught && !p.late && this.phase === PHASE.PLAY) this.out.json(p.pid, { t: 'pick', options: this.options, chosen: this.chosen }); }
   private sendWorld(only?: Player) {
     for (const p of only ? [only] : this.players) if (p.online)
       this.out.json(p.pid, { t: 'world', chicken: p.guard && this.chicken === 1 ? 0 : this.chicken, mannequin: { ...this.mannequin } });
@@ -806,8 +809,8 @@ export class Sim {
     const secret = this.phase === PHASE.PREP || this.live;
     for (const to of this.players) {
       if (!to.online) continue;
-      this.out.json(to.pid, { t: 'state', phase: this.phase, round: this.round, rounds: this.order.length, quota: this.quota,
-        players: this.players.map((p) => ({ pid: p.pid, name: p.name, score: p.score, guard: p.guard, caught: p.caught, escaped: p.escaped, bot: p.bot, online: p.online || p.bot, host: p === host,
+      this.out.json(to.pid, { t: 'state', phase: this.phase, round: this.round, rounds: this.order.length, quota: this.quota, pub: this.pub,
+        players: this.players.map((p) => ({ pid: p.pid, name: p.name, score: p.score, guard: p.guard, caught: p.caught, escaped: p.escaped, late: p.late, bot: p.bot, online: p.online || p.bot, host: p === host,
           // never tell the guard which character belongs to whom
           ent: secret && to.guard && p !== to && !p.guard ? 0 : p.ent?.id ?? 0 })) });
     }

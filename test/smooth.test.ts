@@ -5,12 +5,13 @@ import assert from 'node:assert/strict';
 import { Sim } from '../src/shared/sim.ts';
 import { decodeSnap, encodeInputs, PHASE } from '../src/shared/protocol.ts';
 import { Predictor, Timeline } from '../src/client/motionview.ts';
+import { free } from '../src/shared/map.ts';
 import type { Input } from '../src/shared/motion.ts';
 
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
 interface Peer { pid: number; tl: Timeline; pr: Predictor; buf: Input[]; first: number; inLast: number; outLast: number; dir: number; until: number }
 
-function simulate(lagMs: number, jitterMs: number, seconds = 40) {
+function simulate(lagMs: number, jitterMs: number, seconds = 43) {
   const r = rng(5), events: { at: number; fn: () => void }[] = [];
   let now = 0;
   const later = (at: number, fn: () => void) => events.push({ at, fn });
@@ -21,7 +22,7 @@ function simulate(lagMs: number, jitterMs: number, seconds = 40) {
   const viewer = [...peers.values()][0];
   sim.message(viewer.pid, { t: 'start' });
   let nextTick = 0;
-  const prev = new Map<number, { x: number; z: number; v: number }>(), acc = { npc: [] as number[], human: [] as number[], own: [] as number[] };
+  const prev = new Map<number, { x: number; z: number; v: number }>(), acc = { npc: [] as number[], human: [] as number[], own: [] as number[] }, bumps: number[] = []; // walking into a shelf is a real stop, not a network hiccup
   const probe = { x: 0, z: 0, yaw: 0, mode: 0 };
   const note = (key: number, bucket: number[], dt: number) => {
     const o = prev.get(key), v = o ? Math.hypot(probe.x - o.x, probe.z - o.z) / dt : NaN;
@@ -44,10 +45,10 @@ function simulate(lagMs: number, jitterMs: number, seconds = 40) {
       if (p.buf.length >= 3) { const b = encodeInputs(p.first, p.buf.splice(0)); p.outLast = Math.max(p.outLast, now + delay()); later(p.outLast, () => sim.binary(p.pid, b)); }
       p.tl.advance(now, dt);
     }
-    if (sim.phase !== PHASE.PLAY || now < 10) { viewer.pr.corrections = 0; continue; }
+    if (sim.phase !== PHASE.PLAY || now < 13) { viewer.pr.corrections = 0; continue; }
     const own = sim.players.find((q) => q.pid === viewer.pid)!.ent;
     for (const e of sim.ents) {
-      if (e === own) { if (viewer.pr.body) { viewer.pr.view(probe); note(-1, acc.own, dt); } } else if (viewer.tl.sample(e.id, probe)) note(e.id, e.pid ? acc.human : acc.npc, dt);
+      if (e === own) { if (viewer.pr.body) { viewer.pr.view(probe); note(-1, free(probe.x, probe.z, 0.8) ? acc.own : bumps, dt); } } else if (viewer.tl.sample(e.id, probe)) note(e.id, e.pid ? acc.human : acc.npc, dt);
     }
     maxCorr = Math.max(maxCorr, viewer.pr.corrections);
   }

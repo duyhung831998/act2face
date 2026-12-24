@@ -237,6 +237,32 @@ test('a full game of bots finishes, with nobody inside furniture', () => {
   assert.equal(sim.phase, PHASE.FINAL); assert.equal(seen.size, 5); assert.ok(done > 5); assert.ok(caught > 0); assert.equal(bad, 0);
 });
 
+test('who guards first is drawn at random, and everyone gets one turn', () => {
+  const first = new Map<number, number>();
+  for (let seed = 1; seed <= 200; seed++) {
+    const { sim } = room(seed * 7919); const pids = Array.from({ length: 4 }, (_, i) => sim.join('P' + i));
+    sim.message(pids[0], { t: 'start' }); assert.equal(new Set(sim.order).size, 4);
+    const g = sim.guard!.pid; first.set(g, (first.get(g) ?? 0) + 1);
+  }
+  assert.equal(first.size, 4); for (const n of first.values()) assert.ok(n > 25, `lopsided draw ${[...first]}`);
+});
+
+test('someone who arrives mid-round watches, then plays', () => {
+  const { sim, msgs, guard, actors } = started(3), pid = sim.join('Muộn'), p = sim.players.find((q) => q.pid === pid)!;
+  assert.equal(p.ent, null); assert.equal(p.late, true); assert.ok(!sim.ents.some((e) => e.pid === pid));
+  const st = msgs.findLast((x) => x.pid === pid && x.m.t === 'state')!.m; assert.ok(st.t === 'state' && st.players.find((q) => q.pid === pid)!.late);
+  for (const a of actors) { clear(sim); put(guard.ent!, 11, 12.5); put(a.ent!, 11, 13.7); play(sim, 60, [[guard, (i) => ({ act: i ? 0 : ACT.WHISTLE })]]); }
+  assert.equal(sim.phase, PHASE.REVEAL, 'the round does not wait for a spectator'); assert.equal(p.score, 0);
+  run(sim, RULES.reveal * 30 + 5);
+  assert.equal(sim.phase, PHASE.PREP); assert.equal(p.late, false); assert.ok(p.ent); assert.equal(sim.order.length, 4);
+});
+
+test('only the host opens the room to the public', () => {
+  const { sim } = room(), a = sim.join('A'), b = sim.join('B');
+  sim.message(b, { t: 'pub', on: true }); assert.equal(sim.pub, false);
+  sim.message(a, { t: 'pub', on: true }); assert.equal(sim.pub, true);
+});
+
 test('someone who drops out can come back to the same character', () => {
   const { sim, actors } = started();
   const a = actors[1], id = a.ent!.id;

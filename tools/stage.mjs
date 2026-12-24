@@ -14,7 +14,7 @@ const run = (sec, draw = true) => p.evaluate(([sec, draw]) => { const g = window
 await p.evaluate(() => { const real = performance.now.bind(performance); window.__t = real(); performance.now = () => window.__t; });
 await p.waitForTimeout(200);
 const wait = async (sec) => { for (let i = 0; i < sec * 10; i++) { await run(0.1, false); await p.waitForTimeout(9); } await run(1 / 60); };
-await wait(8.6);
+await wait(11.6);
 for (const n of names.split(',')) { const s = scenes[n]; if (!s) { console.log('no scene', n); continue; } await p.evaluate(s.set); await wait(s.t ?? 0.8); if (s.after) { console.log(n, await p.evaluate(s.after)); await run(1 / 60); } await p.screenshot({ path: `shots/${n}.jpg`, type: 'jpeg', quality: 85 }); }
 console.log(await p.evaluate(() => ({ calls: __game.renderer.info.render.calls, tris: __game.renderer.info.render.triangles, phase: __game.state.phase })));
 await b.close();

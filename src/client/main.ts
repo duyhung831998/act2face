@@ -8,7 +8,7 @@ import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
 import { announce, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
 import { ACT, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
-import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
+import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
 import { BOXES, CHICKEN_DROP, DOORS, EXIT, HALF_D, HALF_W, inPit, inWet, lineClear, MANNEQUIN_DROP, SALES, ST, STATIONS, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -72,13 +72,13 @@ const handlers = {
     else if (m.t === 'pick') { choice = m; ui(); }
     else if (m.t === 'event') { sale = m.id === EV.SALE ? { x: SALES[m.at].x, z: SALES[m.at].z } : null; starAt = m; evTotal = EVENTS[m.id].seconds; announce(m.id === EV.SALE ? `${EVENTS[m.id].call} ở ${SALES[m.at].name}` : EVENTS[m.id].call); }
     else if (m.t === 'result') { result = m; ui(); }
-    else if (m.t === 'error') { $('status').textContent = m.text; setTimeout(() => ($('status').textContent = ''), 3500); if (!state) menu(); }
+    else if (m.t === 'error') { $('status').textContent = m.text; setTimeout(() => ($('status').textContent = ''), 3500); if (!state) { link?.close(); link = null; q.delete('room'); history.replaceState(null, '', location.pathname); menu(); } }
     else if (m.t === 'fx') fx(m);
   },
 };
 function phaseChanged(ph: number) {
   if (ph !== PHASE.REVEAL) { result = null; replay = null; queue = []; }
-  if (ph === PHASE.PREP) { fresh(); world.reset(); clips = []; pins = []; secret = choice = null; follow = -1; tips.clear(); camPitch = 0.3; }
+  if (ph === PHASE.PREP) { fresh(); world.reset(); clips = []; pins = []; secret = choice = null; follow = -1; tips.clear(); camPitch = 0.3; startDraw(); } else endDraw();
   if (ph === PHASE.LOBBY) { fresh(); world.reset(); }
   if (ph === PHASE.REVEAL) { queue = [...clips].sort((a, b) => +b.wrong - +a.wrong).slice(0, 2); camT = 0; follow = -1; choice = null; }
 }
@@ -91,7 +91,7 @@ function fx(m: Fx) {
   switch (m.kind) {
     case 'whistle': sfx.whistle(x, z); break;
     case 'push': sfx.push(x, z, !!m.n); break;
-    case 'bell': sfx.bell(); banner(g ? 'Tìm người thật giữa đám khách!' : 'Diễn cho khéo vào nhé!'); break;
+    case 'bell': sfx.bell(); banner(g ? 'Tìm người thật giữa đám khách!' : 'Giả vờ cho khéo vào nhé!'); break;
     case 'done': sfx.mischief(m.n!, x, z); if (!g) { setTimeout(sfx.done, 250); banner(m.n === ST.STICKER ? 'Đã dán! Ai cũng có cớ đá bảo vệ rồi' : `Xong việc: ${STATIONS[m.n!].doing}`, 'good'); } break;
     case 'noise': sfx.mischief(m.n!, x, z); if (m.n === ST.CANS || m.n === ST.MUSIC) banner('Nghe thấy tiếng gì đó…'); break;
     case 'alarm': sfx.alarm(); banner(`${STATIONS[m.n!].area}: ${STATIONS[m.n!].alarm}`, 'bad'); pins.push({ x, z, text: STATIONS[m.n!].area, until: now + 16 }); break;
@@ -112,36 +112,79 @@ function banner(t: string, cls = '') { const b = $('banner'); b.textContent = t;
 // ---------- menus ----------
 const panel = $('panel');
 let myName = store.get('ten') ?? '', overlay = '';
+const newCode = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
+let listT = 0;
 function menu() {
-  state = null; $('hud').hidden = true; $('cover').hidden = true; play('shop');
+  state = null; $('hud').hidden = true; $('cover').hidden = true; endDraw(); play('shop');
   const asked = (q.get('room') ?? '').toUpperCase();
-  panel.innerHTML = `<div class="card"><h1>Diễn Sâu</h1><p>Giả làm khách siêu thị, lén phá phách, đừng để bảo vệ tóm.</p>
-    <label>Tên của bạn<input id="name" maxlength="16" value="${esc(myName)}" placeholder="Ví dụ: Tèo"></label>
-    ${SOLO_ONLY ? '' : `<div class="row"><button class="main" id="go">${asked ? 'Vào phòng ' + esc(asked) : 'Tạo phòng'}</button></div>
-    ${asked ? '' : '<div class="row gap"><input id="code" maxlength="8" placeholder="Mã phòng" style="flex:1 1 120px;width:120px"><button id="join">Vào bằng mã</button></div>'}<hr>`}
-    <p class="tight">Tập một mình với máy:</p><div class="row"><button class="teal" id="sa">Giả làm khách</button><button class="blue" id="sg">Làm bảo vệ</button></div>
-    <div class="row gap"><button id="how">Cách chơi</button><button id="set">Cài đặt</button></div></div>`;
+  const solos = `<p class="tight">Tập một mình với máy:</p><div class="row"><button class="teal" id="sa">Làm kẻ phá hoại</button><button class="blue" id="sg">Làm bảo vệ</button></div>
+    <div class="row gap"><button id="how">Cách chơi</button><button id="set">Cài đặt</button></div>`;
+  const head = `<h1>Kẻ Phá Hoại</h1><p>Giả làm khách siêu thị, lén phá phách, đừng để bảo vệ tóm.</p>
+    <label>Tên của bạn<input id="name" maxlength="16" value="${esc(myName)}" placeholder="Ví dụ: Tèo"></label>`;
+  panel.innerHTML = SOLO_ONLY ? `<div class="card">${head}${solos}</div>`
+    : asked ? `<div class="card">${head}<div class="row"><button class="main" id="go">Vào phòng ${esc(asked)}</button></div><div class="row gap"><button id="other">Phòng khác</button></div><hr>${solos}</div>`
+    : `<div class="card wide"><div class="cols"><section>${head}
+        <h3>Tạo phòng</h3><div class="row pair"><button class="main" id="pub">Công khai<small>Ai cũng thấy và vào được</small></button><button class="main" id="priv">Riêng tư<small>Chỉ vào bằng mã hoặc link</small></button></div><hr>${solos}</section>
+      <section><h3>Vào bằng mã phòng</h3><form class="row" id="byCode"><input id="code" maxlength="8" placeholder="Ví dụ: K7M2P" autocomplete="off" style="flex:1 1 120px;width:120px;text-transform:uppercase"><button>Vào</button></form>
+        <h3 class="gap2">Phòng công khai</h3><div id="rooms"><p>Đang tìm phòng…</p></div></section></div></div>`;
   const name = () => { myName = $<HTMLInputElement>('name').value.trim() || 'Khách'; store.set('ten', myName); unlock(); return myName; };
-  const enter = (code: string) => {
+  const enter = (code: string, pub?: boolean) => {
     if (!/^[A-Z0-9]{4,8}$/.test(code)) { $('status').textContent = 'Mã phòng gồm 4–8 chữ hoặc số.'; return; }
-    room = code; soloMode = false; const n = name(); history.replaceState(null, '', `?room=${code}${LAG ? '&lag=' + LAG : ''}${JITTER ? '&jitter=' + JITTER : ''}`);
-    panel.innerHTML = ''; link = online(code, n, handlers, LAG, JITTER);
+    clearInterval(listT); $('status').textContent = '';
+    const n = $('name') ? name() : myName; room = code; soloMode = false; history.replaceState(null, '', `?room=${code}${LAG ? '&lag=' + LAG : ''}${JITTER ? '&jitter=' + JITTER : ''}`);
+    panel.innerHTML = ''; link = online(code, n, handlers, LAG, JITTER, pub, () => enter(newCode(), pub));
   };
-  const start = (g: boolean) => { soloMode = true; const n = name(); panel.innerHTML = ''; link = solo(n, g, handlers, LAG, JITTER); canvas.focus(); };
+  const start = (g: boolean) => { clearInterval(listT); soloMode = true; const n = name(); panel.innerHTML = ''; link = solo(n, g, handlers, LAG, JITTER); canvas.focus(); };
   $('sa').onclick = () => start(false); $('sg').onclick = () => start(true); $('how').onclick = () => { unlock(); show('how'); }; $('set').onclick = () => { unlock(); show('set'); };
-  if (!SOLO_ONLY) {
-    $('go').onclick = () => enter(asked || Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''));
-    if (!asked) $('join').onclick = () => enter($<HTMLInputElement>('code').value.trim().toUpperCase());
-  }
+  clearInterval(listT);
+  if (SOLO_ONLY) return;
+  if (asked) { $('go').onclick = () => enter(asked); $('other').onclick = () => { q.delete('room'); history.replaceState(null, '', location.pathname); menu(); }; return; }
+  $('pub').onclick = () => enter(newCode(), true); $('priv').onclick = () => enter(newCode(), false);
+  $('byCode').onsubmit = (e) => { e.preventDefault(); enter($<HTMLInputElement>('code').value.trim().toUpperCase()); };
+  const list = async () => {
+    let html = '<p>Không tải được danh sách phòng.</p>';
+    try {
+      const rs = await (await fetch('/api/rooms')).json() as RoomInfo[];
+      html = rs.length ? `<ul class="list rooms">${rs.map((r) => `<li><span><b>${esc(r.host || r.code)}</b><small>${esc(r.code)}, ${r.players}/${r.max} người${r.playing ? ', đang chơi' : ''}</small></span><button data-code="${esc(r.code)}" ${r.players >= r.max ? 'disabled' : ''}>${r.players >= r.max ? 'Đầy' : 'Vào'}</button></li>`).join('')}</ul>` : '<p>Chưa có phòng nào đang mở. Bạn tạo phòng đầu tiên đi!</p>';
+    } catch { /* shown below */ }
+    const box = $('rooms'); if (!box || box.dataset.h === html) return;
+    box.dataset.h = html; box.innerHTML = html;
+    for (const b of box.querySelectorAll<HTMLButtonElement>('[data-code]')) b.onclick = () => enter(b.dataset.code!);
+  };
+  void list(); listT = window.setInterval(() => { if (!document.hidden) void list(); }, 4000);
+}
+
+// ---------- drawing lots: who is the guard this round? ----------
+let drawT = 0;
+function endDraw() { clearTimeout(drawT); $('draw').hidden = true; }
+function startDraw() {
+  const st = state!, el = $('draw'), names = st.players, win = names.findIndex((p) => p.guard), g = amGuard();
+  if (mine()?.late || win < 0) return endDraw();
+  clearTimeout(drawT); down.clear(); el.hidden = false;
+  const card = () => {
+    const boss = names[win];
+    el.innerHTML = `<div class="you ${g ? 'g' : 'a'}"><span>Bạn là</span><b>${g ? 'Bảo vệ' : 'Kẻ phá hoại'}</b><p>${g ? 'Tìm người thật giữa đám khách và thổi còi bắt.' : `Trà trộn vào đám khách, phá ${st.quota} việc rồi đi ra cửa. Bảo vệ là ${esc(boss?.name ?? '')}.`}</p></div>`;
+    if (g) sfx.bell(); else sfx.mission();
+    drawT = window.setTimeout(endDraw, 2000);
+  };
+  if (soloMode && st.round === 1) return card(); // practice: you picked your side yourself
+  el.innerHTML = `<div class="lots"><h2>Bốc thăm bảo vệ</h2><ul>${names.map((p) => `<li>${esc(p.name)}</li>`).join('')}</ul></div>`;
+  const li = [...el.querySelectorAll('li')], n = li.length, total = n * Math.max(2, Math.round(11 / n)) + win; let i = 0;
+  const hop = () => {
+    li.forEach((x, c) => (x.className = c === i % n ? 'on' : ''));
+    if (i === total) { li[win].className = 'on win'; sfx.done(); drawT = window.setTimeout(card, 800); return; }
+    sfx.beep(); const left = total - i++; drawT = window.setTimeout(hop, left > 5 ? 85 : 85 + (6 - left) * 48);
+  };
+  hop();
 }
 const k = (s: string) => `<kbd>${s}</kbd>`;
 function show(what: string) {
   overlay = what; const o = $('over'); o.hidden = !what; if (!what) return;
   document.exitPointerLock?.();
   if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><div class="cols">
-    <section><h3 class="t">Phe Diễn</h3><ol><li>Đi đứng y như khách thường. Khách ít khi chạy, hay dừng lại ngắm đồ.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
+    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách ít khi chạy, hay dừng lại ngắm đồ.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
     <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
-    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Phe Diễn đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng.</p>
+    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
   else {
     const sl = (id: keyof typeof opt, t: string, a: number, b: number) => `<label class="sl"><span>${t}</span><input type="range" id="o_${id}" min="${a}" max="${b}" value="${opt[id]}"></label>`;
@@ -167,10 +210,10 @@ function ui() {
   $('hud').hidden = false;
   $('cover').hidden = !(ph === PHASE.PREP && p?.guard);
   if (!$('cover').hidden) $('cover').innerHTML = '<div><b>Bạn là bảo vệ</b>Quay mặt đi chờ mọi người trà trộn vào đám khách…</div>';
-  $('role').textContent = ph === PHASE.LOBBY ? (soloMode ? 'Chơi với máy' : `Phòng ${room}`) : `Vòng ${state.round}/${state.rounds}: ${p?.guard ? 'Bảo vệ' : p?.escaped ? 'Đã thoát' : p?.caught ? 'Đã bị tóm' : 'Phe Diễn'}`;
+  $('role').textContent = ph === PHASE.LOBBY ? (soloMode ? 'Chơi với máy' : `Phòng ${room}`) : `Vòng ${state.round}/${state.rounds}: ${p?.guard ? 'Bảo vệ' : p?.late ? 'Vòng sau bạn vào chơi' : p?.escaped ? 'Đã thoát' : p?.caught ? 'Đã bị tóm' : 'Kẻ phá hoại'}`;
   $('role').className = p?.guard && ph !== PHASE.LOBBY ? 'guard' : '';
   $('top').hidden = !playing; $('mini').hidden = !live && ph !== PHASE.PREP;
-  $('team').innerHTML = ph === PHASE.LOBBY || ph === PHASE.FINAL ? '' : state.players.map((x) => `<li class="${x.caught ? 'off' : x.escaped ? 'win' : ''}">${esc(x.name)}${x.guard ? ' (bảo vệ)' : x.escaped ? ' (đã thoát)' : ''}: ${x.score}</li>`).join('');
+  $('team').innerHTML = ph === PHASE.LOBBY || ph === PHASE.FINAL ? '' : state.players.map((x) => `<li class="${x.late ? '' : x.caught ? 'off' : x.escaped ? 'win' : ''}">${esc(x.name)}${x.guard ? ' (bảo vệ)' : x.late ? ' (đang xem)' : x.escaped ? ' (đã thoát)' : ''}: ${x.score}</li>`).join('');
   $('team').hidden = !$('team').innerHTML;
   $('secret').hidden = !secret || !playing || !!p?.guard; if (secret) $('secret').innerHTML = `<b>${secret.done ? 'Xong! +2' : 'Nhiệm vụ bí mật'}</b>${esc(secret.text)}`; $('secret').className = secret?.done ? 'done' : '';
   $('keys').hidden = ph === PHASE.REVEAL || ph === PHASE.FINAL;
@@ -179,20 +222,20 @@ function ui() {
   const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span>${ph === PHASE.LOBBY ? '' : `<b>${x.score}</b>`}</li>`).join('');
   if (ph === PHASE.LOBBY) {
     const host = !!p?.host, n = state.players.length;
-    panel.innerHTML = `<div class="card side"><h2>Phòng ${room}</h2><p>Gửi link cho bạn bè để vào cùng. Cần 2 đến 5 người.</p><div class="row"><button class="teal" id="copy">Chép link mời</button></div>
-      <ul class="list">${board}</ul>${host ? `<div class="row"><button id="bot" ${n >= 5 ? 'disabled' : ''}>Thêm máy</button><button id="nobot" ${state.players.some((x) => x.bot) ? '' : 'disabled'}>Bớt máy</button></div><div class="row gap"><button class="main" id="start" ${n < 2 ? 'disabled' : ''}>Bắt đầu</button></div>` : '<p>Chờ chủ phòng bắt đầu…</p>'}<div class="row gap"><button id="how2">Cách chơi</button></div></div>`;
+    panel.innerHTML = `<div class="card side"><h2>Phòng <span class="code">${room}</span></h2><p>${state.pub ? 'Phòng công khai: ai cũng thấy và vào được.' : 'Phòng riêng tư: chỉ vào bằng mã hoặc link.'} Cần 2 đến 5 người.</p><div class="row"><button class="teal" id="copy">Chép link mời</button>${host ? `<button id="vis">${state.pub ? 'Đổi sang riêng tư' : 'Đổi sang công khai'}</button>` : ''}</div>
+      <ul class="list">${board}</ul>${host ? `<div class="row"><button id="bot" ${n >= 5 ? 'disabled' : ''}>Thêm máy</button><button id="nobot" ${state.players.some((x) => x.bot) ? '' : 'disabled'}>Bớt máy</button></div><div class="row gap"><button class="main" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button></div>` : '<p>Chờ chủ phòng bấm Chơi…</p>'}<div class="row gap"><button id="how2">Cách chơi</button></div></div>`;
     $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { $('status').textContent = 'Link mời: ' + u; } };
     $('how2').onclick = () => show('how');
-    if (host) { $('bot').onclick = () => link!.json({ t: 'bot' }); $('nobot').onclick = () => link!.json({ t: 'nobot' }); $('start').onclick = () => { unlock(); link!.json({ t: 'start' }); }; }
+    if (host) { $('vis').onclick = () => link!.json({ t: 'pub', on: !state!.pub }); $('bot').onclick = () => link!.json({ t: 'bot' }); $('nobot').onclick = () => link!.json({ t: 'nobot' }); $('start').onclick = () => { unlock(); link!.json({ t: 'start' }); }; }
   } else if (ph === PHASE.REVEAL && result) {
     document.exitPointerLock?.();
-    panel.innerHTML = `<div class="card side"><h2 class="${result.winner === 'guard' ? 'b' : 't'}">${result.winner === 'guard' ? 'Bảo vệ thắng!' : 'Phe Diễn thắng!'}</h2><p>${esc(result.reason)}.</p>
+    panel.innerHTML = `<div class="card side"><h2 class="${result.winner === 'guard' ? 'b' : 't'}">${result.winner === 'guard' ? 'Bảo vệ thắng!' : 'Phe Phá Hoại thắng!'}</h2><p>${esc(result.reason)}.</p>
       ${result.awards.map((a, i) => `<div class="award" style="animation-delay:${0.5 + i * 0.5}s"><b>${esc(a.title)}</b><span>${esc(a.name)}, ${esc(a.detail)}</span></div>`).join('')}<ul class="list">${board}</ul><p class="tight">${state.round < state.rounds ? 'Sắp đổi bảo vệ…' : 'Đang tổng kết…'}</p></div>`;
   } else if (ph === PHASE.FINAL) {
     const top = [...state.players].sort((a, b) => b.score - a.score)[0];
     panel.innerHTML = `<div class="card"><h2>${esc(top.name)} thắng chung cuộc!</h2><ul class="list">${board}</ul><div class="row">${soloMode ? '<button class="main" id="again">Về màn hình chính</button>' : p?.host ? '<button class="main" id="again">Chơi ván mới</button>' : '<p>Chờ chủ phòng mở ván mới…</p>'}</div></div>`;
     if ($('again')) $('again').onclick = () => { if (soloMode) leave(); else link!.json({ t: 'lobby' }); };
-  } else if (ph === PHASE.PLAY && p?.caught && choice?.options.length === 2) {
+  } else if (ph === PHASE.PLAY && p?.caught && !p.late && choice?.options.length === 2) {
     document.exitPointerLock?.();
     panel.innerHTML = `<div class="card bottom"><h3>Bạn giữ phòng loa. Chọn sự kiện sắp tới:</h3><div class="row">${choice.options.map((o, i) => `<button class="${choice!.chosen === i ? 'main' : ''}" data-n="${i}" ${choice!.chosen >= 0 ? 'disabled' : ''}>${EVENTS[o].name}</button>`).join('')}</div></div>`;
     for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-n]')) b.onclick = () => { sfx.beep(); link!.json({ t: 'pick', n: Number(b.dataset.n) }); };
@@ -202,7 +245,7 @@ function ui() {
 // ---------- controls ----------
 const down = new Set<string>();
 let act = 0, camYaw = Math.PI, camPitch = 0.3, drag = false, tv = 0, follow = -1, camT = 0;
-const canAct = () => link && state && state.phase !== PHASE.FINAL && !overlay;
+const canAct = () => link && state && $('draw').hidden && state.phase !== PHASE.FINAL && !overlay;
 const watching = () => amGuard() && pred.body?.mode === MODE.WATCH;
 const spectating = () => !!state && isLive(state.phase) && !!(mine()?.caught || mine()?.escaped);
 addEventListener('keydown', (e) => {
