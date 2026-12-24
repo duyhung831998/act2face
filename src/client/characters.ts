@@ -150,7 +150,7 @@ export class Crowd {
     add('pupil', sph(0.036, 0, 0, 0, 1, 1.15, 0.5), gloss, 2, false);
     add('brow', new THREE.CapsuleGeometry(0.014, 0.07, 2, 6).rotateZ(Math.PI / 2), cloth, 2, false);
     add('mouth', sph(0.05, 0, 0, 0, 1, 1, 0.35), gloss, 1, false);
-    add('glint', sph(0.011), new THREE.MeshBasicMaterial(), 2, false);
+    { const m = new THREE.MeshBasicMaterial(); m.onBeforeCompile = (s) => { s.uniforms.uLens = lens.uLens; s.fragmentShader = LENS_PARS + s.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + LENS); }; add('glint', sph(0.011), m, 2, false); }
     add('moustache', merge([1, -1].map((q) => sph(0.05, 0, 0, 0, 1.35, 0.52, 0.5).rotateZ(q * -0.28).translate(q * 0.05, 0, 0))), cloth, 1, false);
     add('phone', new THREE.BoxGeometry(0.09, 0.16, 0.018), gloss, 1, false);
     add('glasses', merge([new THREE.TorusGeometry(0.083, 0.013, 5, 16).translate(0.1, 0, 0), new THREE.TorusGeometry(0.083, 0.013, 5, 16).translate(-0.1, 0, 0), new THREE.CylinderGeometry(0.01, 0.01, 0.05).rotateZ(Math.PI / 2)]), gloss);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { decorate } from './decor.ts';
 import { AISLES, Goods } from './goods.ts';
 import { LAMPS } from './light.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -37,7 +38,7 @@ export function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext
 export function rnd(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
 export const PAL = ['#ff6b5e', '#ffc93c', '#37c5b4', '#5a8dee', '#ff9ec4', '#8ed16f', '#a07be0', '#ff9a4d', '#fff6e0', '#d9483b'];
 
-type Look = 'matte' | 'gloss' | 'metal' | 'glow' | 'glass';
+type Look = 'matte' | 'gloss' | 'metal' | 'glow' | 'glass' | 'air';
 /** Collects still objects and welds them into a few big meshes, so a full shop stays cheap to draw. */
 class Batch {
   private sets = new Map<string, THREE.BufferGeometry[]>();
@@ -52,10 +53,10 @@ class Batch {
   }
   build(scene: THREE.Object3D) {
     const std = (o: THREE.MeshStandardMaterialParameters) => porthole(new THREE.MeshStandardMaterial({ vertexColors: true, ...o }));
-    const mats: Record<Look, THREE.Material> = { matte: std({ roughness: 0.78 }), gloss: std({ roughness: 0.28 }), metal: std({ roughness: 0.32, metalness: 0.35 }), glow: porthole(new THREE.MeshBasicMaterial({ vertexColors: true })), glass: std({ roughness: 0.08, transparent: true, opacity: 0.3, depthWrite: false }) };
+    const mats: Record<Look, THREE.Material> = { matte: std({ roughness: 0.78 }), air: std({ roughness: 0.78 }), gloss: std({ roughness: 0.28 }), metal: std({ roughness: 0.32, metalness: 0.35 }), glow: porthole(new THREE.MeshBasicMaterial({ vertexColors: true })), glass: std({ roughness: 0.08, transparent: true, opacity: 0.3, depthWrite: false }) };
     for (const [k, gs] of this.sets) {
       const look = k.split('|')[0] as Look, m = new THREE.Mesh(mergeGeometries(gs)!, mats[look]);
-      m.castShadow = look !== 'glow' && look !== 'glass'; m.receiveShadow = look !== 'glow'; if (look === 'glass') m.renderOrder = 2;
+      m.castShadow = look !== 'glow' && look !== 'air' && look !== 'glass'; m.receiveShadow = look !== 'glow'; if (look === 'glass') m.renderOrder = 2;
       m.matrixAutoUpdate = false; scene.add(m);
     }
     this.sets.clear();
@@ -140,9 +141,11 @@ export function buildScene() {
   const exitSign = plane(text('LỐI RA', '#3aa657'), 2.8, 0.7, EXIT.x, 2.98, HALF_D - 0.07, Math.PI, true);
 
   // ---------- goods ----------
-  const goods: { g: 'box' | 'ball'; x: number; y: number; z: number; w: number; h: number; d: number; c: string; ry: number }[] = [];
+  const goods: { g: 'box' | 'ball' | 'cloth'; x: number; y: number; z: number; w: number; h: number; d: number; c: string; ry: number }[] = [];
   const gb = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, ry = 0) => goods.push({ g: 'box', x, y: y + h / 2, z, w, h, d, c, ry });
   const gs = (x: number, y: number, z: number, rad: number, c: string, sy = 1, sx = 1) => goods.push({ g: 'ball', x, y, z, w: rad * sx, h: rad * sy, d: rad, c, ry: 0 });
+  /** Something on a hanger: thin along its own z. */
+  const gc = (x: number, y: number, z: number, w: number, h: number, d: number, c: string, ry = 0) => goods.push({ g: 'cloth', x, y: y + h / 2, z, w, h, d, c, ry });
   const pickC = (a: string[]) => a[Math.floor(r() * a.length)];
   const mid = (b: Box) => [(b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, b.x1 - b.x0, b.z1 - b.z0] as const;
   let shelfN = 0; const wares = new Goods();
@@ -190,7 +193,7 @@ export function buildScene() {
         break;
       }
       case 'block': B(x, 0, z, w, b.h - 0.12, d, '#b07a4b', 'matte', 0.08); B(x, b.h - 0.12, z, w + 0.12, 0.14, d + 0.12, '#e3bd8c', 'matte', 0.04); S(x - 0.4, b.h + 0.13, z, 0.2, '#d14d58', 1.3, 0.7, 1); S(x - 0.4, b.h + 0.14, z, 0.08, '#fff1e6', 1, 1, 2.9); B(x + 0.45, b.h + 0.02, z, 0.3, 0.02, 0.2, '#dfe6ec', 'metal', 0.01, 0.4); B(x + 0.62, b.h + 0.01, z - 0.12, 0.26, 0.05, 0.05, '#5e3a26', 'matte', 0.02, 0.4); break;
-      case 'freezer': B(x, 0, z, w, b.h - 0.1, d, '#eef6fb', 'gloss', 0.1); B(x, 0.12, z, w + 0.02, 0.16, d + 0.02, '#4aa3df', 'gloss', 0.04); B(x, b.h - 0.12, z, w - 0.2, 0.08, d - 0.2, '#cfeaf7', 'glow', 0.03); for (let i = 0; i < 10; i++) gb(x - w / 2 + 0.35 + i * 0.32, b.h - 0.1, z + (r() - 0.5) * 0.6, 0.26, 0.09, 0.32, pickC(['#e8707a', '#ff9a4d', '#c9444b', '#fff']), r()); break;
+      case 'freezer': B(x, 0, z, w, b.h - 0.1, d, '#eef6fb', 'gloss', 0.1); B(x, 0.12, z, w + 0.02, 0.16, d + 0.02, '#4aa3df', 'gloss', 0.04); B(x, b.h - 0.12, z, w - 0.2, 0.08, d - 0.2, '#cfeaf7', 'glow', 0.03); break;
       case 'tank': { B(x, 0, z, w, 0.6, d, '#2f6fa8', 'matte', 0.05); B(x, 0.6, z, w - 0.08, 1.2, d - 0.08, '#7fd3ee', 'glass', 0.02); B(x, 1.8, z, w, 0.1, d, '#2f6fa8', 'matte', 0.03); B(x, 0.6, z, w - 0.1, 0.1, d - 0.1, '#f1dfae'); for (let i = 0; i < 7; i++) S(x + (r() - 0.5) * 0.5, 0.95 + r() * 0.6, z - d / 2 + 0.5 + i * 0.6, 0.11, pickC(['#ff9a4d', '#ffc93c', '#ff6b5e', '#e6f1ff']), 0.5, 0.9, 1.6); for (let i = 0; i < 6; i++) C(x + (r() - 0.5) * 0.6, 0.7, z - d / 2 + 0.5 + i * 0.7, 0.02, 0.07, 0.4 + r() * 0.4, '#4fae6a', 'matte', 6); break; }
       case 'ice': B(x, 0, z, w, 0.7, d, '#5fb0dd', 'matte', 0.1); B(x, 0.62, z, w - 0.1, 0.3, d - 0.1, '#effaff', 'gloss', 0.12); for (let i = 0; i < 6; i++) S(x - 1 + i * 0.4, 0.98, z + (i % 2 ? 0.25 : -0.25), 0.13, pickC(['#8fb7d8', '#ff8f7a', '#c4b5e0']), 2.1, 0.5, 0.7); S(x, 1.05, z, 0.18, '#ff6a4d', 1.4, 0.5, 1); break;
       case 'table': C(x, 0.72, z, 0.6, 0.6, 0.07, '#fff3dc', 'gloss', 26); C(x, 0.03, z, 0.05, 0.05, 0.7, '#8b8f99', 'metal'); C(x, 0, z, 0.3, 0.34, 0.05, '#8b8f99', 'metal'); C(x + 0.2, 0.79, z, 0.05, 0.04, 0.12, pickC(PAL)); C(x - 0.18, 0.79, z + 0.12, 0.14, 0.09, 0.03, '#fff'); S(x - 0.18, 0.85, z + 0.12, 0.06, '#c9483a'); for (let i = 0; i < 3; i++) { const a = i * 2.1 + x, sx = x + Math.cos(a) * 0.62, sz = z + Math.sin(a) * 0.62; C(sx, 0.4, sz, 0.17, 0.17, 0.07, ['#ff9ec4', '#ffc93c', '#8ed16f'][i]); C(sx, 0, sz, 0.03, 0.1, 0.4, '#8b8f99', 'metal', 8); } break;
@@ -199,8 +202,8 @@ export function buildScene() {
       case 'speaker': B(x, 0, z, w, b.h, d, '#22283a', 'matte', 0.08); break; // cones are animated below
       case 'round': case 'rail': {
         const steel = '#cfd9e0', cols = [PAL[Math.floor(r() * 10)], PAL[Math.floor(r() * 10)], '#fff6e0'];
-        if (b.kind === 'round') { C(x, 0, z, 0.4, 0.46, 0.06, steel, 'metal'); C(x, 0, z, 0.03, 0.03, 1.55, steel, 'metal', 8); batch.add(place(new THREE.TorusGeometry(0.55, 0.02, 6, 26).rotateX(Math.PI / 2), x, 1.5, z), steel, 'metal'); for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; gb(x + Math.cos(a) * 0.52, 0.62 + (i % 3) * 0.04, z + Math.sin(a) * 0.52, 0.4, 0.84 - (i % 3) * 0.04, 0.1, cols[i % 3], -a); } S(x, 1.62, z, 0.07, '#ffc93c'); }
-        else { B(x, b.h - 0.12, z, w, 0.06, 0.06, steel, 'metal'); for (const s of [-1, 1]) B(x + s * (w / 2 - 0.05), 0, z, 0.07, b.h - 0.08, 0.5, steel, 'metal'); for (let i = 0; i < 22; i++) gb(x - w / 2 + 0.25 + (i * (w - 0.5)) / 21, 0.6, z, 0.1, 0.98 - (i % 4) * 0.06, 0.55, PAL[(i * 3 + 2) % 10], (r() - 0.5) * 0.2); }
+        if (b.kind === 'round') { C(x, 0, z, 0.4, 0.46, 0.06, steel, 'metal'); C(x, 0, z, 0.03, 0.03, 1.55, steel, 'metal', 8); batch.add(place(new THREE.TorusGeometry(0.55, 0.02, 6, 26).rotateX(Math.PI / 2), x, 1.5, z), steel, 'metal'); for (let i = 0; i < 20; i++) { const a = (i / 20) * Math.PI * 2; gc(x + Math.cos(a) * 0.5, 0.6 + (i % 3) * 0.04, z + Math.sin(a) * 0.5, 0.52, 0.86 - (i % 3) * 0.04, 0.1, cols[i % 3], -a); } S(x, 1.62, z, 0.07, '#ffc93c'); }
+        else { B(x, b.h - 0.12, z, w, 0.06, 0.06, steel, 'metal'); for (const s of [-1, 1]) B(x + s * (w / 2 - 0.05), 0, z, 0.07, b.h - 0.08, 0.5, steel, 'metal'); for (let i = 0; i < 22; i++) gc(x - w / 2 + 0.25 + (i * (w - 0.5)) / 21, 0.6 + (i % 4) * 0.05, z, 0.62, 0.98 - (i % 4) * 0.05, 0.1, PAL[(i * 3 + 2) % 10], Math.PI / 2 + (r() - 0.5) * 0.24); }
         break;
       }
       case 'shoes': B(x, 0, z, 0.1, b.h, d, '#f1e6ff', 'matte', 0.02); for (let t = 0; t < 4; t++) { B(x, 0.12 + t * 0.48, z, w, 0.05, d, '#a48ad4', 'matte', 0.02); for (let i = 0; i < 9; i++) for (const s of [-1, 1]) { const c = pickC(PAL); gs(x + s * 0.25, 0.23 + t * 0.48, z - d / 2 + 0.3 + i * 0.45, 0.075, c, 0.75, 2); gs(x + s * 0.17, 0.27 + t * 0.48, z - d / 2 + 0.3 + i * 0.45, 0.065, c, 1.1); } } break;
@@ -212,7 +215,7 @@ export function buildScene() {
       case 'gadget': { B(x, 0.05, z, w - 0.25, 0.75, d - 0.25, '#dfe6f2', 'matte', 0.08); B(x, 0.8, z, w, 0.1, d, '#ffffff', 'gloss', 0.05); B(x, 0.74, z, w - 0.05, 0.05, d - 0.05, '#7fd3ee', 'glow', 0.02); const nx = Math.max(2, Math.round(w / 0.55)), nz = Math.max(2, Math.round(d / 0.6)); for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) { const px = x - w / 2 + ((i + 0.5) * w) / nx, pz = z - d / 2 + ((j + 0.5) * d) / nz, c = pickC(['#22283a', '#5a8dee', '#ff9ec4', '#37c5b4']); if ((i + j) % 3 === 0) { gb(px, 0.9, pz, 0.36, 0.03, 0.26, '#8b8f99'); gb(px, 0.93, pz - 0.12, 0.36, 0.25, 0.03, c); } else { gb(px, 0.9, pz, 0.12, 0.05, 0.1, '#fff'); gb(px, 0.94, pz, 0.13, 0.22, 0.03, c); } } break; }
       case 'washer': for (let i = 0; i < 5; i++) { const px = x - w / 2 + 0.5 + i; B(px, 0, z, 0.94, b.h, d, '#f4f8fb', 'gloss', 0.07); batch.add(place(new THREE.TorusGeometry(0.27, 0.05, 8, 24), px, 0.5, z + d / 2 + 0.01), '#8b98a8', 'metal'); batch.add(place(new THREE.CircleGeometry(0.25, 24), px, 0.5, z + d / 2 + 0.012), '#33506e', 'gloss'); B(px - 0.2, 0.93, z + d / 2, 0.3, 0.09, 0.03, '#5a8dee', 'glow', 0.01); S(px + 0.25, 0.97, z + d / 2, 0.05, '#ff6b5e'); } break;
       case 'hifi': B(x, 0, z, w, 0.4, d, '#39466b'); for (let i = 0; i < 4; i++) { const h = 1.1 + (i % 3) * 0.4; B(x, 0.4, z - d / 2 + 0.45 + i * 0.9, 0.7, h, 0.7, ['#8c5a34', '#22283a', '#d9483b', '#22283a'][i], 'gloss', 0.05); for (const s of [-1, 1]) for (const [y, q] of [[0.4, 0.22], [0.85, 0.13]]) batch.add(place(new THREE.CylinderGeometry(q, q * 0.8, 0.05, 20).rotateZ(Math.PI / 2), x + s * 0.36, 0.4 + y, z - d / 2 + 0.45 + i * 0.9), '#f4e8cf', 'matte'); } break;
-      case 'toys': for (let t = 0; t < 4; t++) { B(x, t * 0.6, z, w, 0.08, d, ['#ff6b5e', '#ffc93c', '#5a8dee', '#8ed16f'][t], 'gloss', 0.03); if (t < 3) for (let i = 0; i < 8; i++) for (const s of [-1, 1]) { const px = x + s * 0.28, pz = z - d / 2 + 0.28 + i * 0.44, c = pickC(PAL), k = Math.floor(r() * 3); if (k === 0) { gs(px, t * 0.6 + 0.22, pz, 0.13, c); gs(px, t * 0.6 + 0.38, pz, 0.09, c); for (const q of [-1, 1]) gs(px, t * 0.6 + 0.46, pz + q * 0.07, 0.035, c); } else if (k === 1) { gb(px, t * 0.6 + 0.12, pz, 0.3, 0.12, 0.2, c); gb(px, t * 0.6 + 0.22, pz, 0.15, 0.1, 0.17, '#e6f1ff'); } else gs(px, t * 0.6 + 0.24, pz, 0.16, c); } } for (const s of [-1, 1]) B(x, 0, z + s * (d / 2 - 0.04), w, 1.9, 0.08, '#fff6e0', 'matte', 0.03); break;
+      case 'toys': for (let t = 0; t < 4; t++) { B(x, t * 0.6, z, w, 0.08, d, ['#ff6b5e', '#ffc93c', '#5a8dee', '#8ed16f'][t], 'gloss', 0.03); } for (const s of [-1, 1]) B(x, 0, z + s * (d / 2 - 0.04), w, 1.9, 0.08, '#fff6e0', 'matte', 0.03); break;
       case 'bear': { const c = '#b97a45', l = '#e9bf8d'; S(x, 0.8, z, 0.72, c, 1, 1.05, 0.9, 'matte'); S(x + 0.1, 0.75, z + 0.3, 0.5, l, 0.95, 1, 0.8, 'matte'); S(x, 1.75, z + 0.05, 0.52, c, 1, 0.95, 0.95, 'matte'); S(x + 0.03, 1.63, z + 0.46, 0.22, l, 1.1, 0.8, 0.8, 'matte'); S(x + 0.04, 1.72, z + 0.62, 0.07, '#33241f', 1.2, 0.9, 1); for (const s of [-1, 1]) { S(x + s * 0.38, 2.15, z, 0.19, c, 1, 1, 0.6, 'matte'); S(x + s * 0.2, 1.86, z + 0.47, 0.06, '#1d1a24'); S(x + s * 0.7, 0.95, z + 0.2, 0.25, c, 0.9, 1.5, 0.9, 'matte'); S(x + s * 0.45, 0.24, z + 0.5, 0.26, c, 0.95, 0.9, 1.4, 'matte'); S(x + s * 0.45, 0.24, z + 0.85, 0.16, l, 1, 1, 0.4, 'matte'); } B(x, 1.28, z + 0.42, 0.5, 0.2, 0.14, '#e8483f', 'matte', 0.08); break; }
       case 'castle': for (const [a, q, c, h] of [[-1, -1, '#ff6b5e', 1.7], [1, -1, '#5a8dee', 1.7], [-1, 1, '#ffc93c', 1.45], [1, 1, '#8ed16f', 1.45]] as [number, number, string, number][]) { C(x + a * 0.62, 0, z + q * 0.62, 0.27, 0.27, h, c, 'gloss', 20); C(x + a * 0.62, h, z + q * 0.62, 0.0, 0.36, 0.5, shade(c, 0.85), 'gloss', 20); } B(x, 0, z, 1.4, 1.05, 1.4, '#ffe0a8', 'matte', 0.05); for (const a of [-0.4, 0, 0.4]) for (const s of [-1, 1]) { B(x + a, 1.05, z + s * 0.62, 0.22, 0.2, 0.16, '#ffe0a8'); B(x + s * 0.62, 1.05, z + a, 0.16, 0.2, 0.22, '#ffe0a8'); } B(x, 0, z - 0.7, 0.5, 0.65, 0.06, '#8c5a34', 'matte', 0.2); break;
       case 'stall': case 'pile': {
@@ -249,6 +252,7 @@ export function buildScene() {
   for (const [x, z] of [[WET.x0 + 0.5, WET.z1 + 0.35], [WET.x1 - 0.5, WET.z1 + 0.35]]) { for (const s of [-1, 1]) { batch.add(place(new THREE.BoxGeometry(0.5, 0.72, 0.03), x, 0.35, z + s * 0.12, -s * 0.33, 0, 0), '#ffd447'); } const m = plane(wetT, 0.44, 0.22, x, 0.45, z + 0.115); m.rotation.x = -0.33; const n = plane(wetT, 0.44, 0.22, x, 0.45, z - 0.115, Math.PI); n.rotation.set(0.33, Math.PI, 0, 'YXZ'); }
   const puddle = new THREE.MeshStandardMaterial({ color: '#8fd0ea', roughness: 0.03, transparent: true, opacity: 0.55, depthWrite: false });
   for (let i = 0; i < 9; i++) { const m = new THREE.Mesh(new THREE.CircleGeometry(0.5 + r() * 0.6, 22).rotateX(-Math.PI / 2), puddle); m.scale.set(1, 1, 0.6 + r() * 0.5); m.position.set(WET.x0 + 0.8 + r() * 6.4, 0.008 + i * 0.0006, WET.z0 + 0.9 + r() * 4.4); scene.add(m); }
+  decorate({ scene, wares, r, font: FONT, tex: canvasTex, B, S, C, plane, geo: (g, x, y, z, rx, ry, rz, c, look = 'matte', sh) => batch.add(place(g, x, y, z, rx, ry, rz), c, look, sh) });
   // staff doors: a dark opening with rubber flaps
   for (const q of DOORS) { const s = Math.sign(q.x); B(s * (HALF_W - 0.03), 0, q.z, 0.1, 2.3, 1.5, '#5c6b80', 'metal', 0.03); }
   hang('CỬA KHO', -23.4, -9.4, 1.1, '#5c6b80', Math.PI / 2, 2.6); hang('CỬA KHO', 23.4, 5.6, 1.1, '#5c6b80', Math.PI / 2, 2.6); hang('CỬA KHO', -23.4, 14.6, 1.1, '#5c6b80', Math.PI / 2, 2.6);
@@ -264,10 +268,12 @@ export function buildScene() {
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), C1 = new THREE.Color();
   const groups = new Map<string, typeof goods>();
   for (const q of goods) { const k = `${q.g}|${Math.floor(q.x / 12)}|${Math.floor(q.z / 12)}`; const l = groups.get(k); if (l) l.push(q); else groups.set(k, [q]); }
-  const bg = new RoundedBoxGeometry(1, 1, 1, 1, 0.09), sg = new THREE.SphereGeometry(1, 10, 7);
+  const bg = new RoundedBoxGeometry(1, 1, 1, 1, 0.09), sg = new THREE.SphereGeometry(1, 10, 7), cg = (() => { // a shirt with sleeves, one unit across and high
+    const q = new THREE.Shape(); q.moveTo(-0.27, -0.5); q.quadraticCurveTo(0, -0.54, 0.27, -0.5); q.lineTo(0.25, 0.12); q.lineTo(0.38, -0.02); q.lineTo(0.5, 0.1); q.quadraticCurveTo(0.36, 0.4, 0.14, 0.45); q.quadraticCurveTo(0, 0.33, -0.14, 0.45); q.quadraticCurveTo(-0.36, 0.4, -0.5, 0.1); q.lineTo(-0.38, -0.02); q.lineTo(-0.25, 0.12); q.closePath();
+    const g = new THREE.ExtrudeGeometry(q, { depth: 0.6, bevelEnabled: true, bevelThickness: 0.2, bevelSize: 0.025, bevelSegments: 1, curveSegments: 4 }).translate(0, 0, -0.3); return g; })();
   const bm = porthole(new THREE.MeshStandardMaterial({ roughness: 0.55 })), sm = porthole(new THREE.MeshStandardMaterial({ roughness: 0.4 }));
   for (const [k, l] of groups) {
-    const im = new THREE.InstancedMesh(k[1] === 'o' ? bg : sg, k[1] === 'o' ? bm : sm, l.length);
+    const im = new THREE.InstancedMesh(k[1] === 'o' ? bg : k[1] === 'l' ? cg : sg, k[1] === 'a' ? sm : bm, l.length);
     l.forEach((q, i) => { im.setMatrixAt(i, M.compose(new THREE.Vector3(q.x, q.y, q.z), Q.setFromEuler(E.set(0, q.ry, 0)), new THREE.Vector3(q.w, q.h, q.d))); im.setColorAt(i, C1.set(q.c)); });
     im.receiveShadow = true; im.computeBoundingSphere(); scene.add(im);
   }
@@ -282,7 +288,7 @@ export function buildScene() {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); sp.position.set(s.x + Math.sin(s.yaw) * 0.7, 2.15, s.z + Math.cos(s.yaw) * 0.7); sp.renderOrder = 5; sp.visible = false; scene.add(sp);
     return sp;
   });
-  return { scene, markers, hemi, sun, lampM, shaftM, wares, exitSign, plane, text };
+  return { scene, markers, hemi, sun, lampM, shaftM, shafts, wares, exitSign, plane, text };
 }
 export type Built = ReturnType<typeof buildScene>;
 

@@ -28,3 +28,9 @@ Thêm `?lag=200&jitter=90` vào địa chỉ để thử mạng chậm. Nhấn P
 - `src/server`: mỗi phòng là một Durable Object, 30 bước/giây, gửi vị trí 15 lần/giây.
 - `src/client`: đồ họa, animation (`pose.ts`), làm mượt chuyển động (`motionview.ts`), giao diện.
 - `tools`: `stage.mjs` chụp từng cảnh, `sheet.mjs` chụp từng động tác, `online.mjs` thử phòng 5 người.
+
+## Đồ họa
+
+- `node tools/bake.ts`: nặn lại nhân vật (dáng người, tóc) ra `src/client/bodies.ts`. Chỉ cần chạy khi sửa `src/client/builds.ts` hoặc `tools/bake.ts`.
+- `npm run build:mau`: góc mẫu khu Hàng khô, đi lại tự do để xem đồ họa và cú ngã.
+- `src/client/decor.ts`: trang trí riêng của từng khu; `src/client/goods.ts`: sản phẩm trên kệ.

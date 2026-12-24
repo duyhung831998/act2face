@@ -9,9 +9,13 @@ const RES = 8, W = HALF_W * 2 * RES, H = HALF_D * 2 * RES;
 /** Lamps that pool light on the floor: x, z, radius, strength. */
 export const LAMPS: [number, number, number, number][] = [
   [-7.4, -4.4, 3.4, 0.62], [-3, -4.4, 3.4, 0.62], [1.8, -2.6, 3.4, 0.6], [-6.2, -0.7, 3.4, 0.66], [-2.6, -0.7, 3.4, 0.62], [-7.2, 2.9, 3.4, 0.62], [-2.9, 2.9, 3.6, 0.62], [2.2, 1.8, 3.4, 0.62], [-0.6, 5.6, 3.2, 0.45],
+  [-21.2, -14.2, 3.4, 0.4], [-18.2, -14.2, 3.4, 0.45], [-15.2, -14.2, 3.4, 0.4], [-6.4, -13.8, 3.6, 0.42], [-1.6, -13.8, 3.6, 0.42],
+  [5.4, -12.4, 3.0, 0.5], [8.6, -11.2, 3.0, 0.5], [11.8, -12.8, 3.0, 0.5], [13.8, -10.2, 3.0, 0.45],
+  [-21.4, -5.6, 3.4, 0.45], [-17.6, -6, 3.4, 0.45], [-16.6, -1.8, 3.0, 0.6], [-20.4, -1.6, 3.4, 0.42], [-15.4, 3.2, 3.2, 0.42],
+  [8.6, 7.2, 3.4, 0.4], [13, 8.2, 3.6, 0.45], [17.6, 7, 3.4, 0.4], [-8.4, 10.9, 3.0, 0.42], [-0.8, 11.4, 3.0, 0.42], [-4.6, 11.4, 3.0, 0.42], [3, 10.9, 3.0, 0.42],
 ];
 const TINT: Record<string, [string, number]> = {
-  meat: ['#ffe3e0', 0.92], fish: ['#dcf1ff', 0.95], taste: ['#ffeadf', 0.98], music: ['#d9dcff', 0.82], clothes: ['#f6eaff', 0.96], dry: ['#ffecd2', 0.74], tech: ['#dde9ff', 0.9], toys: ['#fff3d6', 1.0], fruit: ['#fff4dc', 1.02],
+  meat: ['#ffdcd8', 0.8], fish: ['#cfeaff', 0.82], taste: ['#ffe4da', 0.8], music: ['#c9c4ff', 0.72], clothes: ['#f1e2ff', 0.8], dry: ['#ffecd2', 0.74], tech: ['#cfe0ff', 0.8], toys: ['#fff0cc', 0.92], fruit: ['#fff1d2', 0.88],
 };
 function blur(a: Float32Array, r: number) {
   const b = new Float32Array(a.length), pass = (src: Float32Array, dst: Float32Array, n: number, m: number, s: number, t: number) => { for (let j = 0; j < m; j++) { let sum = 0; for (let i = -r; i <= r; i++) sum += src[Math.max(0, Math.min(n - 1, i)) * s + j * t]; for (let i = 0; i < n; i++) { dst[i * s + j * t] = sum / (2 * r + 1); sum += src[Math.min(n - 1, i + r + 1) * s + j * t] - src[Math.max(0, i - r) * s + j * t]; } } };
@@ -19,7 +23,7 @@ function blur(a: Float32Array, r: number) {
   return a;
 }
 function paint() {
-  const rgb = [0, 1, 2].map(() => new Float32Array(W * H).fill(0.96)), near = new Float32Array(W * H), wide = new Float32Array(W * H), px = (x: number) => Math.round((x + HALF_W) * RES), pz = (z: number) => Math.round((z + HALF_D) * RES), c = new THREE.Color();
+  const rgb = [0, 1, 2].map(() => new Float32Array(W * H).fill(0.86)), near = new Float32Array(W * H), wide = new Float32Array(W * H), px = (x: number) => Math.round((x + HALF_W) * RES), pz = (z: number) => Math.round((z + HALF_D) * RES), c = new THREE.Color();
   const rect = (a: Float32Array, x0: number, x1: number, z0: number, z1: number, v: number) => { for (let j = Math.max(0, pz(z0)); j < Math.min(H, pz(z1)); j++) for (let i = Math.max(0, px(x0)); i < Math.min(W, px(x1)); i++) a[j * W + i] = Math.max(a[j * W + i] * (v < 1.01 ? 1 : 0), v); };
   for (const q of ZONES) { const [t, k] = TINT[q.id] ?? ['#ffffff', 1]; c.set(t).convertLinearToSRGB(); [c.r, c.g, c.b].forEach((v, n) => { for (let j = pz(q.z0); j < pz(q.z1); j++) for (let i = px(q.x0); i < px(q.x1); i++) rgb[n][j * W + i] = v * k; }); }
   rgb.forEach((a) => blur(a, 6));

@@ -78,3 +78,9 @@ button small { display: block; font-size: 13px; font-weight: 600; line-height: 1
 
 /* sample corner: nothing on screen but the picture and the keys */
 .mau :is(#top, #role, #team, #secret, #mini, #event, #banner, #watched, #qte, #prompt, #zone, #cover, #draw) { display: none !important; }
+
+/* a round under way: only the clock, the count and the map stay */
+#team, #keys, #secret, #role { transition: opacity .4s; } #hud.calm :is(#team, #keys, #secret, #role) { opacity: 0; }
+#tab { position: absolute; left: 16px; bottom: 14px; background: rgba(59,42,32,.6); color: #fff; padding: 5px 12px 3px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .4s; } #hud.calm #tab { opacity: 1; } .mau #tab { display: none; }
+#banner { top: 78px; font-size: 19px; padding: 8px 18px 4px; }
+#event:not([hidden]) ~ #banner { top: 152px; }

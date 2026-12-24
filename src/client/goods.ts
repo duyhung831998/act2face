@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BOXES, HALF_D, HALF_W } from '../shared/map.ts';
 import { canvasTex, FONT, porthole, rnd } from './scene.ts';
 
-type Shape = 'pack' | 'cup' | 'box' | 'gable' | 'bottle' | 'soda' | 'can' | 'jar' | 'rolls' | 'sack' | 'pump' | 'bag' | 'price';
+type Shape = 'pack' | 'cup' | 'box' | 'gable' | 'bottle' | 'soda' | 'can' | 'jar' | 'rolls' | 'sack' | 'pump' | 'bag' | 'tray' | 'price';
 /** Colours of one product: body, cap and label, and a picture for the label. */
 export interface Product { shape: Shape; w: number; h: number; d: number; body: string; cap: string; ink: string; text: string; icon: string; round?: boolean }
 const P = (shape: Shape, w: number, h: number, d: number, body: string, cap: string, ink: string, text: string, icon: string): Product => ({ shape, w, h, d, body, cap, ink, text, icon });
@@ -20,7 +20,15 @@ export const AISLES: Product[][] = [
   [P('sack', 0.38, 0.44, 0.24, '#fff3d9', '#e8483f', '#4e9d3a', 'GẠO THƠM', 'rice'), P('sack', 0.36, 0.4, 0.23, '#f0dcb4', '#4e9d3a', '#c9444b', 'NẾP CÁI', 'rice'), P('jar', 0.21, 0.3, 0.21, '#7fae3c', '#fff3dc', '#fff3dc', 'ĐẬU XANH', 'leaf')],
   [P('pump', 0.17, 0.42, 0.13, '#3b2a5c', '#ffd447', '#ffe9a8', 'BỒ KẾT', 'leaf'), P('pump', 0.17, 0.42, 0.13, '#ffe07a', '#4e9d3a', '#4e9d3a', 'HOA BƯỞI', 'star'), P('pump', 0.17, 0.38, 0.13, '#ff9ec4', '#ffffff', '#ffffff', 'HOA SEN', 'drop'), P('box', 0.26, 0.15, 0.17, '#5fc4b4', '#ffffff', '#ffffff', 'XÀ BÔNG', 'drop')],
 ];
-const ALL = AISLES.flat(), COLS = 8, ROWS = 5, PRICES = ['9.900đ', '19K', '5K', '99K', '12.500đ', '0,5 TỶ', '3 CÁI 10K', 'GIẢM SỐC'];
+/** Goods for the other departments. */
+export const EXTRA = {
+  BEEF: P('tray', 0.32, 0.12, 0.24, '#c0303c', '#fdfdfd', '#fff6e0', 'BÒ MỸ', 'cow'), PORK: P('tray', 0.32, 0.12, 0.24, '#f08a8f', '#2b2f3a', '#ffd447', 'BA CHỈ', 'star'), RIB: P('tray', 0.32, 0.12, 0.24, '#d9535c', '#ffe9a8', '#ffffff', 'SƯỜN', 'star'),
+  HAM: P('can', 0.2, 0.17, 0.2, '#d9483b', '#cfd6df', '#ffe9a8', 'THỊT HỘP', 'cow'), PATE: P('can', 0.18, 0.12, 0.18, '#4e9d3a', '#cfd6df', '#fff3c4', 'PA TÊ', 'chick'),
+  CAR: P('box', 0.38, 0.3, 0.2, '#e8483f', '#e8483f', '#ffd447', 'XE ĐUA', 'car'), DOLL: P('box', 0.26, 0.42, 0.18, '#ff8fb5', '#ff8fb5', '#fff1f6', 'BÚP BÊ', 'star'), BLOCKS: P('box', 0.36, 0.34, 0.2, '#5a8dee', '#5a8dee', '#ffe14d', 'XẾP HÌNH', 'blocks'), DINO: P('box', 0.34, 0.36, 0.2, '#4e9d3a', '#4e9d3a', '#fff3c4', 'KHỦNG LONG', 'dino'),
+  PHONE: P('box', 0.2, 0.3, 0.1, '#22283a', '#22283a', '#e6f1ff', 'DẾ XỊN', 'phone'), SPEAKER: P('box', 0.3, 0.28, 0.24, '#ff9a4d', '#ff9a4d', '#33241f', 'LOA TO', 'note'), EAR: P('box', 0.26, 0.28, 0.14, '#7c5cc4', '#7c5cc4', '#fff3dc', 'TAI NGHE', 'note'),
+  GUM: P('box', 0.18, 0.11, 0.12, '#37b5a6', '#37b5a6', '#fff6e0', 'KẸO CAO SU', 'star'), CHOC: P('box', 0.18, 0.11, 0.12, '#6b3a22', '#6b3a22', '#ffd447', 'SÔ CÔ LA', 'cookie'),
+};
+const ALL = [...AISLES.flat(), ...Object.values(EXTRA)], COLS = 8, ROWS = 7, PRICES = ['9.900đ', '19K', '5K', '99K', '12.500đ', '0,5 TỶ', '3 CÁI 10K', 'GIẢM SỐC'];
 
 function icon(g: CanvasRenderingContext2D, k: string, x: number, y: number, s: number, c: string, bg: string) {
   g.save(); g.translate(x, y); g.scale(s, s); g.fillStyle = c; g.strokeStyle = c; g.lineWidth = 0.14; g.lineCap = 'round'; const arc = (a: number, b: number, r: number, f = 0, t = 7) => { g.beginPath(); g.arc(a, b, r, f, t); g.fill(); }, el = (a: number, b: number, rx: number, ry: number, rot = 0) => { g.beginPath(); g.ellipse(a, b, rx, ry, rot, 0, 7); g.fill(); };
@@ -37,6 +45,11 @@ function icon(g: CanvasRenderingContext2D, k: string, x: number, y: number, s: n
   else if (k === 'cloud') { arc(-0.4, 0.15, 0.4); arc(0.1, -0.1, 0.52); arc(0.5, 0.2, 0.36); }
   else if (k === 'drop') { g.beginPath(); g.moveTo(0, -0.9); g.quadraticCurveTo(0.75, 0.05, 0.55, 0.45); g.arc(0, 0.35, 0.58, 0.2, Math.PI - 0.2); g.quadraticCurveTo(-0.75, 0.05, 0, -0.9); g.fill(); }
   else if (k === 'rice') for (const [a, b, q] of [[-0.45, 0.1, 0.5], [0, -0.35, 0], [0.45, 0.1, -0.5], [0, 0.45, 0]]) el(a, b, 0.17, 0.4, q);
+  else if (k === 'car') { g.beginPath(); g.roundRect(-0.95, -0.1, 1.9, 0.5, 0.18); g.fill(); g.beginPath(); g.moveTo(-0.5, -0.1); g.lineTo(-0.25, -0.55); g.lineTo(0.35, -0.55); g.lineTo(0.6, -0.1); g.fill(); arc(-0.5, 0.42, 0.24); arc(0.5, 0.42, 0.24); g.fillStyle = bg; arc(-0.5, 0.42, 0.1); arc(0.5, 0.42, 0.1); }
+  else if (k === 'blocks') { g.fillRect(-0.85, 0.05, 0.8, 0.8); g.fillRect(0.05, 0.05, 0.8, 0.8); g.fillRect(-0.4, -0.85, 0.8, 0.8); }
+  else if (k === 'dino') { el(-0.05, 0.25, 0.6, 0.42); el(0.45, -0.45, 0.36, 0.24); g.fillRect(0.12, -0.5, 0.28, 0.7); g.fillRect(-0.4, 0.45, 0.2, 0.45); g.fillRect(0.12, 0.45, 0.2, 0.45); g.beginPath(); g.moveTo(-0.5, 0); g.lineTo(-1.05, 0.5); g.lineTo(-0.4, 0.55); g.fill(); g.fillStyle = bg; arc(0.52, -0.5, 0.06); }
+  else if (k === 'phone') { g.beginPath(); g.roundRect(-0.45, -0.9, 0.9, 1.8, 0.16); g.fill(); g.fillStyle = bg; g.fillRect(-0.34, -0.7, 0.68, 1.25); arc(0, 0.72, 0.09); }
+  else if (k === 'note') { el(-0.45, 0.55, 0.3, 0.22, -0.3); el(0.45, 0.4, 0.3, 0.22, -0.3); g.fillRect(-0.27, -0.75, 0.13, 1.3); g.fillRect(0.62, -0.9, 0.13, 1.3); g.beginPath(); g.moveTo(-0.27, -0.75); g.lineTo(0.75, -0.95); g.lineTo(0.75, -0.62); g.lineTo(-0.27, -0.42); g.fill(); }
   g.restore();
 }
 const lum = (h: string) => { const c = new THREE.Color(h).convertLinearToSRGB(); return c.r * 0.3 + c.g * 0.59 + c.b * 0.11; };
@@ -47,7 +60,7 @@ const atlas = () => canvasTex(COLS * 256, ROWS * 256, (g) => {
     icon(g, p.icon, x + 128, y + 82, 50, dark, p.ink); g.fillStyle = dark; g.textAlign = 'center'; g.textBaseline = 'middle'; const words = p.text.split(' '), lines = words.length > 1 && p.text.length > 6 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [p.text];
     lines.forEach((t, k) => { let s = lines.length > 1 ? 52 : 70; do g.font = `800 ${s}px ${FONT}`; while (g.measureText(t).width > 226 && (s -= 3) > 16); g.fillText(t, x + 128, y + 192 + (k - (lines.length - 1) / 2) * 46); }); g.restore();
   });
-  PRICES.forEach((t, i) => { const x = i * 256, y = 4 * 256; g.fillStyle = i % 3 ? '#fffdf5' : '#ffd447'; g.fillRect(x, y, 256, 256); g.fillStyle = '#d8342a'; g.textAlign = 'center'; g.textBaseline = 'middle'; let s = 110; do g.font = `800 ${s}px ${FONT}`; while (g.measureText(t).width > 226 && (s -= 4) > 20); g.save(); g.translate(x + 128, y + 134); g.scale(1, 1.7); g.fillText(t, 0, 0); g.restore(); });
+  PRICES.forEach((t, i) => { const x = i * 256, y = (ROWS - 1) * 256; g.fillStyle = i % 3 ? '#fffdf5' : '#ffd447'; g.fillRect(x, y, 256, 256); g.fillStyle = '#d8342a'; g.textAlign = 'center'; g.textBaseline = 'middle'; let s = 110; do g.font = `800 ${s}px ${FONT}`; while (g.measureText(t).width > 226 && (s -= 4) > 20); g.save(); g.translate(x + 128, y + 134); g.scale(1, 1.7); g.fillText(t, 0, 0); g.restore(); });
 });
 
 // ---------- shapes: unit boxes, standing on y = 0; slot 0 body, 1 label, 2 cap, 3 white ----------
@@ -73,6 +86,7 @@ const SHAPES: Record<Shape, () => G[]> = {
   soda: () => [lathe([[0, 0.02], [0.3, 0.0], [0.46, 0.03], [0.5, 0.09], [0.47, 0.2], [0.47, 0.26], [0.5, 0.3], [0.5, 0.62], [0.42, 0.74], [0.2, 0.86], [0.18, 0.92]], 0, 12), lathe([[0.22, 0.9], [0.23, 0.99], [0.2, 1], [0, 1]], 2), wrap(0.507, 0.31, 0.61)],
   pump: () => [rbox(1, 0.68, 1, 0, 0, 0.16), lathe([[0.3, 0.66], [0.26, 0.74], [0.13, 0.76], [0.09, 0.78], [0.09, 0.9]], 2), rbox(0.36, 0.09, 0.42, 0.9, 2, 0.04), rbox(0.14, 0.07, 0.5, 0.915, 2, 0.03, 0, 0.36), face(0.76, 0.5, 0, 0.35, 0.505), face(0.76, 0.5, 0, 0.35, -0.505, Math.PI)],
   rolls: () => { const o: G[] = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) o.push(part(new THREE.CylinderGeometry(0.245, 0.245, 0.92, 14).rotateX(Math.PI / 2).translate(-0.25 + i * 0.5, 0.25 + j * 0.5, 0), 3), part(new THREE.CylinderGeometry(0.08, 0.08, 0.93, 10).rotateX(Math.PI / 2).translate(-0.25 + i * 0.5, 0.25 + j * 0.5, 0), 5)); o.push(rbox(1.0, 0.46, 0.94, 0.27, 2, 0.05), face(0.8, 0.44, 0, 0.5, 0.475), face(0.8, 0.44, 0, 0.5, -0.475, Math.PI)); return o; },
+  tray: () => [rbox(1, 0.5, 1, 0, 2, 0.12), rbox(0.86, 0.55, 0.82, 0.35, 0, 0.16), rbox(0.2, 0.12, 0.78, 0.82, 3, 0.05, -0.16), rbox(0.1, 0.12, 0.7, 0.82, 3, 0.05, 0.02), part(new THREE.PlaneGeometry(0.36, 0.5).rotateX(-Math.PI / 2).translate(0.24, 0.955, 0.12), 1, true)],
   price: () => [part(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), 1, true)],
 };
 
@@ -83,7 +97,7 @@ export class Goods {
   items: Item[] = []; private list: { p: Product; cell: number; x: number; y: number; z: number; ry: number; k: number }[] = []; private busy = new Set<Item>(); private r = rnd(5);
   private M = new THREE.Matrix4(); private S = new THREE.Vector3(); private V = new THREE.Vector3(); private Q = new THREE.Quaternion(); private UP = new THREE.Vector3(0, 1, 0);
   add(p: Product, x: number, y: number, z: number, ry: number, k = 1) { this.list.push({ p, cell: ALL.indexOf(p), x, y, z, ry, k }); }
-  price(x: number, y: number, z: number, ry: number) { this.list.push({ p: P('price', 0.17, 0.085, 1, '#fff', '#fff', '#fff', '', ''), cell: COLS * 4 + Math.floor(this.r() * PRICES.length), x, y, z, ry, k: 1 }); }
+  price(x: number, y: number, z: number, ry: number) { this.list.push({ p: P('price', 0.17, 0.085, 1, '#fff', '#fff', '#fff', '', ''), cell: COLS * (ROWS - 1) + Math.floor(this.r() * PRICES.length), x, y, z, ry, k: 1 }); }
   build(scene: THREE.Object3D) {
     const map = atlas(); map.generateMipmaps = true;
     const mat = porthole(new THREE.MeshStandardMaterial({ roughness: 0.5 })), hole = mat.onBeforeCompile;

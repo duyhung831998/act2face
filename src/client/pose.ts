@@ -295,7 +295,13 @@ const FADE: Record<number, number> = { [MODE.FALL]: 0.1, [MODE.PUSH]: 0.035, [MO
 const tmp = new Float32Array(PN);
 
 /** Per-character animation state: clip weights plus springs for the loose parts. */
+/** Ways of walking. Everyone in the shop draws theirs from their looks, players and machine shoppers alike, so a walk never gives anybody away. */
+const GAIT = [ // bounce, sway, twist, lean, head, arm swing, arms out, arms up
+  [0, 0, 0, 0, 0, 1, 0, 0], [0.018, 0.01, 0.03, 0.02, 0.05, 1.3, 0.01, 0.03], [0, 0.075, 0.1, -0.05, 0, 1.15, 0.06, 0.02], [-0.008, 0.03, -0.05, 0.15, -0.1, 0.5, -0.02, 0.05], [0.004, -0.03, -0.08, -0.03, 0.02, 0.55, -0.03, 0.17], [0.004, 0.03, 0.05, -0.06, 0, 1.1, 0.05, 0.03],
+];
+export const gaitOf = (a: { guard: boolean; look: { shirt: number; pants: number; hair: number; hairColor: number } }) => a.guard ? 5 : (a.look.shirt * 3 + a.look.pants * 7 + a.look.hair * 2 + a.look.hairColor) % 5;
 export class Animator {
+  gait = 0;
   pose = new Float32Array(REST);
   w = new Float32Array(N_CLIPS);
   tm = new Float32Array(N_CLIPS);
@@ -337,6 +343,9 @@ export class Animator {
     const ease = 1 - exp(-dt * 7);
     this.haul += ((extra.haul ? 1 : 0) - this.haul) * ease; this.pit += ((extra.pit ? 1 : 0) - this.pit) * ease; this.cheeks += ((extra.cheeks ?? 0) - this.cheeks) * ease * 0.6;
     const free = this.w[0] / sum, wd = TAU * this.phase, go = smooth(this.speed / 1.3);
+    { const g = GAIT[this.gait], a = go * free * (1 - 0.65 * smooth((this.speed - 2.4) / 1.4)) * (1 - this.haul); // running, everybody looks alike
+      o[P.rootY] += g[0] * a * -cos(2 * wd - 0.5); o[P.sway] -= g[1] * a * sin(wd + 0.35); o[P.twist] -= g[2] * a * cos(wd); o[P.headY] += g[2] * a * 0.7 * cos(wd); o[P.headR] += g[1] * a * 0.8 * sin(wd - 0.1); o[P.lean] += g[3] * a; o[P.headP] += g[4] * a * cos(2 * wd - 1.4) - g[3] * a * 0.6;
+      const m = 1 + (g[5] - 1) * a; o[P.hLz] = 0.05 + (o[P.hLz] - 0.05) * m + g[7] * 0.7 * a; o[P.hRz] = 0.05 + (o[P.hRz] - 0.05) * m + g[7] * 0.7 * a; o[P.hLx] += g[6] * a; o[P.hRx] -= g[6] * a; o[P.hLy] += g[7] * a; o[P.hRy] += g[7] * a; }
     if (this.belly > 0.02) { // waddle, cradling the bump
       const b = clamp(this.belly) * free;
       o[P.sway] += -sin(wd + 0.35) * 0.13 * b * go; o[P.lean] -= 0.12 * b; o[P.fLx] += 0.05 * b; o[P.fRx] -= 0.05 * b; o[P.headR] += sin(wd - 0.2) * 0.08 * b * go;

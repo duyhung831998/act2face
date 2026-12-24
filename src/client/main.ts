@@ -4,7 +4,7 @@ import './light.ts';
 import { buildScene, hole, inside, studio } from './scene.ts';
 import { CCTV, drawMap, World, type Ctx } from './world.ts';
 import { Crowd, type Actor } from './characters.ts';
-import { Animator, P } from './pose.ts';
+import { Animator, gaitOf, P } from './pose.ts';
 import { Rig } from './rig.ts';
 import { Sample } from './sample.ts';
 import { Fx as Dust } from './fx.ts';
@@ -325,7 +325,7 @@ function chase(x: number, z: number, yaw: number, pitch: number, want: number, d
   const tight = Math.max(0, Math.min(1, (3.5 - arm) / 1.3)), rx = Math.cos(yaw), rz = -Math.sin(yaw), ex = x + bx * arm, ez = z + bz * arm, room = (s: number) => { let d = 0; while (d < 0.62 && free(ex + rx * s * (d + 0.1), ez + rz * s * (d + 0.1), 0.12) && free(x + rx * s * (d + 0.1), z + rz * s * (d + 0.1), 0.1)) d += 0.06; return d; };
   const a = room(1), b = room(-1); if ((leanTo > 0 ? a : b) < 0.3 && (leanTo > 0 ? b : a) > 0.45) leanTo = -leanTo;
   lean += (leanTo * Math.min(0.58, leanTo > 0 ? a : b) * tight * tight * (3 - 2 * tight) - lean) * (1 - Math.exp(-dt * 4.5));
-  eye.set(ex + rx * lean, Math.max(0.35, Math.min(2.72, y0 + by * arm + 0.18 * tight)), ez + rz * lean); look.set(x + rx * lean * 1.15, y0 + 0.05, z + rz * lean * 1.15);
+  eye.set(ex + rx * lean, Math.max(0.35, Math.min(2.72, y0 + by * arm + 0.18 * tight + Math.max(0, 1.9 - arm) * 1.05)), ez + rz * lean); const over = Math.max(0, 1.9 - arm) * 0.6; look.set(x + rx * lean * 1.15 + Math.sin(yaw) * over, y0 + 0.05, z + rz * lean * 1.15 + Math.cos(yaw) * over);
 }
 const SPEC = { x: 0, z: 0 };
 
@@ -352,8 +352,12 @@ function minimap(now: number) {
 }
 const put = (id: string, h: string) => { const e = $(id); if (e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; } };
 const tips = new Set<string>(); let zone = '', zoneT = 0, lastKey = 0, wasDark = false;
+let calmAt = 0, calmPh = -1, toldAt = -99;
 function hud(now: number) {
   const s = snap!, st = state!, p = mine(), ph = st.phase, live = isLive(ph), g = !!p?.guard, self = actors.get(selfId), t = Math.ceil(s.time);
+  // once a round is under way, leave the picture alone; Tab brings the notes back
+  if (ph !== calmPh) { calmPh = ph; if (ph === PHASE.PLAY) calmAt = now + 14; } if (secret?.done) { if (toldAt < -1) toldAt = now + 5; } else toldAt = -99;
+  $('hud').classList.toggle('calm', live && !!self && now > calmAt && now > toldAt && !down.has('Tab'));
   put('timer', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); $('timer').className = (ph === PHASE.PLAY && t <= 30) || ph === PHASE.ESCAPE ? 'low' : '';
   const n = STATIONS.filter((_, i) => (s.done >> i) & 1).length, pips = Array.from({ length: st.quota }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
   put('quota', ph === PHASE.PREP ? 'Hóa trang' : ph === PHASE.ESCAPE ? (g ? `Chặn cửa ra! Còn ${s.whistles} còi` : 'Ra cửa đi, đừng chạy!') : `<span>${g ? 'Bị phá' : 'Việc xấu'}</span><span class="pips">${pips}</span><span>${s.whistles} còi</span>`);
@@ -391,7 +395,7 @@ const steps = new Map<number, number>();
 function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number) {
   let dx = x - a.x, dz = z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
   a.x = x; a.z = z; a.yaw = yaw; a.paper = !!(flag & 2);
-  a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7 });
+  a.anim.gait = gaitOf(a); a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7 });
   const rig = (a.rig ??= new Rig()); rig.update(a, dt, dx, dz, inWet(a));
   const e = rig.event, far = Math.hypot(a.x - focus.x, a.z - focus.z); // bodies raise dust and empty shelves
   if (e.thud) { dust.thud(e.x, e.z, e.thud); dust.smack(e.x, 0.45, e.z, e.thud * 0.7); wares.knock(e.x, e.z, e.thud * 0.22); if (far < 9) sfx.thud(e.x, e.z, 0.5); if (far < 5) dust.shake = Math.max(dust.shake, (1 - far / 5) * 0.8 * e.thud); }
@@ -399,11 +403,18 @@ function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, 
   if (mode === MODE.FALL) { const t = a.anim.tm[MODE.FALL]; const k = Math.max(0, Math.min(1, (t - 0.55) / 0.2, (1.95 - t) / 0.3)), h = rig.head.elements; if (k > 0) dust.stars(h[12], h[13] + 0.36, h[14], t, k); }
 }
 const newActor = (id: number, info: EntInfo, t: typeof tmp): Actor => { const a: Actor = { x: t.x, z: t.z, yaw: t.yaw, look: info.look, guard: info.guard, anim: new Animator(id * 0.618 + 0.1) }; a.anim.yawPrev = t.yaw; return a; };
+/** One step down in cost: first fewer pixels, then plainer light, then fewer pixels again. */
+let lite = 0;
+function lighter() {
+  lite++; const { sun, shafts } = built;
+  if (lite === 2) { shafts.visible = false; sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; }
+  else if (ratio > 0.55) { ratio = Math.max(0.55, ratio * 0.8); resize(); } else if (lite >= 4) sun.castShadow = false;
+}
 export function frame(nowMs: number, draw = true) {
   const now = nowMs / 1000, dt = Math.max(0, Math.min(0.25, now - last)); last = now;
   avg += (dt - avg) * 0.05;
   // Too slow for this machine? Draw fewer pixels rather than fewer frames.
-  slow = avg > 1 / 48 ? slow + dt : 0; if (slow > 2 && ratio > 0.6) { ratio = Math.max(0.55, ratio * 0.82); resize(); slow = 0; avg = 1 / 60; }
+  slow = avg > 1 / 48 ? slow + dt : 0; if (slow > 2 && lite < 5) { lighter(); slow = 0; avg = 1 / 60; }
 
   const sent = link ? pred.step(dt, readInput) : null;
   if (sent) { if (!out.length) outFirst = sent.first; out.push(...sent.inputs); if (out.length >= 3) { link!.bin(encodeInputs(outFirst, out.splice(0, 30))); out.length = 0; } }
@@ -501,5 +512,5 @@ export function frame(nowMs: number, draw = true) {
 menu(); void starAt;
 // Hooks for automated checks (frame-by-frame capture).
 const w = window as unknown as Record<string, unknown>;
-w.__game = { inside, frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, Rig, dust, wares, eye, look };
+w.__game = { inside, lighter, frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, Rig, dust, wares, eye, look };
 if (!q.has('manual')) renderer.setAnimationLoop((t) => frame(t));

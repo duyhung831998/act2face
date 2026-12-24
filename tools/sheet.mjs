@@ -13,7 +13,7 @@ await p.evaluate(([M, T, speed, cam, extra]) => {
   renderer.setPixelRatio(1); renderer.setSize(W, H, false); renderer.autoClear = false; renderer.setScissorTest(true);
   M.forEach((mode, r) => T.forEach((t, c) => {
     const a = { x: 8, z: 13, yaw: Math.PI + cam, look: { skin: r % 5, shirt: (r * 3 + 1) % 10, pants: r % 5, hair: r % 6, hairColor: r % 5, extra: r % 4, size: extra.size ?? (r % 4), pattern: r % 5, skirt: !!extra.skirt }, guard: extra.guard ?? [8, 9, 13, 28].includes(mode), anim: new g.Animator(0.3 + (extra.seed ?? 0) + r), rig: new g.Rig() };
-    a.anim.yawPrev = a.yaw; const h = 1 / 60;
+    a.anim.gait = extra.gait ? r : 0; a.anim.yawPrev = a.yaw; const h = 1 / 60;
     for (let i = 0; i < 40; i++) { a.anim.update(h, 0, 0, -speed * h, a.yaw, extra); a.rig.update(a, h, 0, -speed * h); }
     for (let k = 0; k < t - 1e-6; k += h) { a.anim.update(Math.min(h, t - k), mode, 0, -speed * h, a.yaw, extra); a.rig.update(a, Math.min(h, t - k), k === 0 && extra.from !== undefined ? Math.sin(a.yaw + extra.from) * 0.05 : 0, k === 0 && extra.from !== undefined ? Math.cos(a.yaw + extra.from) * 0.05 : -speed * h); }
     crowd.draw(a); crowd.flush();

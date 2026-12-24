@@ -111,7 +111,7 @@ export class World {
   update(c: Ctx) {
     const { dt, now } = c, { M, Q, E, S1, V } = this;
     // shadows follow you, moving in whole shadow-map pixels so edges never crawl
-    const L = this.sunDir, sun = this.built.sun, tex = 26 / 2048; this.sunRight.set(0, 1, 0).cross(L).normalize(); this.sunUp.copy(L).cross(this.sunRight);
+    const L = this.sunDir, sun = this.built.sun, tex = 26 / sun.shadow.mapSize.x; this.sunRight.set(0, 1, 0).cross(L).normalize(); this.sunUp.copy(L).cross(this.sunRight);
     V.set(c.focus.x, 0, c.focus.z); const a = V.dot(this.sunRight), b = V.dot(this.sunUp); V.addScaledVector(this.sunRight, Math.round(a / tex) * tex - a).addScaledVector(this.sunUp, Math.round(b / tex) * tex - b);
     sun.target.position.copy(V); sun.position.copy(V).addScaledVector(L, 22);
     const age = (i: number) => (this.since[i] < 0 ? -1 : now - this.since[i]);
