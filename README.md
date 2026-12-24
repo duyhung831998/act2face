@@ -21,7 +21,7 @@ Thêm `?lag=200&jitter=90` vào địa chỉ để thử mạng chậm. Nhấn P
 ## Đưa lên Cloudflare
 
     npx wrangler login
-    npm run deploy     # in ra địa chỉ https://ke-pha-hoai.<tên>.workers.dev
+    npm run deploy     # in ra địa chỉ https://act2face.<tên>.workers.dev
 
 ## Cấu trúc
 - `src/shared`: luật chơi, di chuyển, bản đồ, NPC. Chạy giống hệt nhau ở máy chủ và chế độ chơi với máy.
