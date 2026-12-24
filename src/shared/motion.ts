@@ -5,7 +5,7 @@ import { collide, cushion, inPit, inWet } from './map.ts';
 
 export const TICK_HZ = 30;
 export const DT = 1 / TICK_HZ;
-export const WALK = 2.3, RUN = 4.3, GUARD_WALK = 2.7, GUARD_RUN = 4.8;
+export const WALK = 2.3, RUN = 4.3, GUARD_WALK = 2.7, GUARD_RUN = 5.8; // the guard outruns everybody and corners harder, so laps round a shelf never work
 
 export const MODE = {
   FREE: 0, LOOK: 1, SCRATCH: 2, PHONE: 3, DAZE: 4,
@@ -59,7 +59,7 @@ export function stepBody(b: Body, inp: Input, guard: boolean) {
   const top = pit ? WALK * 0.55 : b.load === 2 ? WALK * 0.78 : guard ? (run ? GUARD_RUN : GUARD_WALK) : run ? (b.load ? RUN * 0.85 : RUN) : WALK;
   const tx = moving ? mx * top : 0, tz = moving ? mz * top : 0;
   const dvx = tx - b.vx, dvz = tz - b.vz, dv = Math.hypot(dvx, dvz);
-  const max = (moving ? 11 : b.mode === MODE.FALL ? 5 : 13) * DT;
+  const max = (moving ? (guard && run ? 20 : 11) : b.mode === MODE.FALL ? 5 : 13) * DT;
   if (dv <= max) { b.vx = tx; b.vz = tz; } else { b.vx += (dvx / dv) * max; b.vz += (dvz / dv) * max; }
   if (moving) {
     const diff = wrap(Math.atan2(mx, mz) - b.yaw);

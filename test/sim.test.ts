@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim, RULES } from '../src/shared/sim.ts';
-import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, inWet, MANNEQUIN_DROP, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
+import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, free, inPit, inWet, lineClear, MANNEQUIN_DROP, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
 import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input } from '../src/shared/motion.ts';
 import { decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
 
@@ -172,6 +172,20 @@ test('running on the wet floor ends on your backside, walking does not', () => {
     for (let i = 0; i < 40; i++) { stepBody(e, { ...ZERO, mz: i % 40 < 20 ? 127 : -127, btn }, false); wet ||= inWet(e); fell ||= e.mode === MODE.FALL; }
     assert.ok(wet); assert.equal(fell, btn === BTN_RUN);
   }
+});
+
+test('running in circles does not shake off the guard', () => {
+  const { sim, guard, actors } = started(), g = guard.ent!, a = actors[0].ent!;
+  // laps round one block of furniture, with one side of it as a head start
+  const box = BOXES.filter((b) => b.x1 - b.x0 > 1.5 && b.z1 - b.z0 > 1.5 || b.x1 - b.x0 > 3).find((b) => { const m = 0.7; return [[b.x0 - m, b.z0 - m], [b.x1 + m, b.z0 - m], [b.x1 + m, b.z1 + m], [b.x0 - m, b.z1 + m]].every(([x, z]) => free(x, z) && !inWet({ x, z }) && !inPit({ x, z })); })!;
+  const m = 0.7, lap = [[box.x0 - m, box.z0 - m], [box.x1 + m, box.z0 - m], [box.x1 + m, box.z1 + m], [box.x0 - m, box.z1 + m]];
+  const L = lap.map(([x, z], i) => Math.hypot(lap[(i + 1) % 4][0] - x, lap[(i + 1) % 4][1] - z)), total = L.reduce((p, c) => p + c, 0);
+  clear(sim); put(g, lap[0][0], lap[0][1]); put(a, lap[1][0], lap[1][1]);
+  const chase = (e: E, k: { i: number }) => { const [x, z] = lap[k.i % 4], d = Math.hypot(x - e.x, z - e.z); if (d < 0.35) k.i++; return { mx: Math.round(((x - e.x) / d) * 127), mz: Math.round(((z - e.z) / d) * 127), btn: BTN_RUN }; };
+  const kg = { i: 1 }, ka = { i: 2 }; let ticks = 0;
+  while (ticks < 30 * 15 && !(Math.hypot(g.x - a.x, g.z - a.z) < 2.2 && lineClear(g.x, g.z, a.x, a.z, 0.02))) { play(sim, 1, [[guard, () => chase(g, kg)], [actors[0], () => chase(a, ka)]]); ticks++; }
+  console.log('lap', total.toFixed(1), 'm, head start', L[0].toFixed(1), 'm, caught up after', (ticks / 30).toFixed(1), 's');
+  assert.ok(ticks < 30 * 7);
 });
 
 test('the fitting room changes clothes and the staff door moves you elsewhere', () => {

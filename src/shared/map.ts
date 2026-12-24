@@ -136,13 +136,13 @@ export function collide(p: { x: number; z: number }, r = RADIUS) {
 const SOFT = 0.24, RATE = 9.5;
 export function cushion(p: { x: number; z: number; vx: number; vz: number }, r = RADIUS) {
   const limit = (nx: number, nz: number, gap: number) => {
-    if (gap >= 0.45) return;
+    if (gap >= 0.7) return;
     const into = -(p.vx * nx + p.vz * nz), max = Math.max(0, gap) * RATE;
     if (into > max && gap < Math.max(SOFT, into / RATE)) { p.vx += nx * (into - max); p.vz += nz * (into - max); }
   };
   for (const b of BOXES) {
     const dx = p.x - Math.max(b.x0, Math.min(p.x, b.x1)), dz = p.z - Math.max(b.z0, Math.min(p.z, b.z1)), d = Math.hypot(dx, dz);
-    if (d > 1e-5 && d < r + 0.45) limit(dx / d, dz / d, d - r);
+    if (d > 1e-5 && d < r + 0.7) limit(dx / d, dz / d, d - r);
   }
   limit(1, 0, p.x + HALF_W - r); limit(-1, 0, HALF_W - r - p.x); limit(0, 1, p.z + HALF_D - r); limit(0, -1, HALF_D - r - p.z);
 }

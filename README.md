@@ -4,7 +4,7 @@ Game 2–5 người trên trình duyệt PC: một người làm bảo vệ, nh�
 
 - Siêu thị 48×34 m, 9 khu, mỗi khu một đặc điểm riêng. 46 khách do máy điều khiển.
 - Phe Diễn: 8 trò phá, chuyền gà, hai người khiêng ma-nơ-canh, nhiệm vụ bí mật, phá đủ thì đi bộ ra cửa.
-- Bảo vệ: hỏi thăm, thổi còi, xem camera, nghe chuông báo chỗ bị phá.
+- Bảo vệ: chạy nhanh hơn khách khoảng 35%, hỏi thăm, thổi còi, xem camera, nghe chuông báo chỗ bị phá.
 - 6 sự kiện loa phát thanh. Người bị bắt được chọn sự kiện kế tiếp.
 - Trong game: H xem cách chơi, O mở cài đặt.
 
