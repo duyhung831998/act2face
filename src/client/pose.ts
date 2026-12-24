@@ -46,6 +46,7 @@ function foot(o: Pose, x: number, y: number, z: number, p: number, u: number, st
   }
   o[x] *= 1 - 0.25 * a;
 }
+const hands = (o: Pose, lx: number, ly: number, lz: number, rx: number, ry: number, rz: number) => { o[P.hLx] = lx; o[P.hLy] = ly; o[P.hLz] = lz; o[P.hRx] = rx; o[P.hRy] = ry; o[P.hRz] = rz; };
 const loco: Clip = (o, c) => {
   const a = smooth(c.speed / 1.3), r = smooth((c.speed - 2.4) / 1.4), ph = c.phase, w = TAU * ph;
   const stance = mix(0.58, 0.4, r), A = (cycleLength(c.speed) * stance) / 2;
@@ -114,17 +115,14 @@ const whistle: Clip = (o, c) => {
   o[P.lean] = -0.12 * (1 - blow) + 0.16 * blow; o[P.cheek] = blow * (1 + 0.15 * tr); o[P.squash] = 1 + 0.05 * blow + 0.01 * tr;
   o[P.browT] = -0.7; o[P.eye] = 1 - 0.45 * blow; o[P.headP] = -0.08 * blow; o[P.fLz] = 0.16 * blow; o[P.fRz] = -0.1 * blow;
 };
+/** The tumble itself is physics (rig.ts). This is the face, and getting back up: knees first, a push off the floor, a dizzy wobble. */
 const fall: Clip = (o, c) => {
-  const t = c.tm, tip = span(t, 0, 0.3) ** 2, up = smooth((t - 1.18) / 0.42), down = tip * (1 - up);
-  const b = t > 0.3 && t < 0.75 ? abs(sin(((t - 0.3) / 0.45) * TAU)) * exp(-(t - 0.3) * 7) : 0; // two small bounces
-  o[P.rootP] = 1.5 * down; o[P.rootY] = 0.17 * down + 0.17 * b + 0.12 * sin(PI * span(t, 0, 0.3));
-  o[P.squash] = 1 - 0.12 * smooth((t - 1.05) / 0.15) * (1 - smooth((t - 1.35) / 0.25)) + 0.05 * b;
-  const fl = sin(t * 26) * (1 - smooth((t - 0.2) / 0.2)), kick = sin(t * 13) * smooth((t - 0.4) / 0.1) * (1 - smooth((t - 1) / 0.15));
-  o[P.hLx] = 0.33 + 0.05 * down; o[P.hRx] = -o[P.hLx]; o[P.hLy] = mix(0.04, 0.8, down) + 0.1 * fl; o[P.hRy] = mix(0.04, 0.8, down) - 0.1 * fl;
-  o[P.hLz] = mix(0.05, 0.12, down); o[P.hRz] = o[P.hLz];
-  o[P.fLz] = 0.02 - down * (0.1 + 0.13 * max(0, kick)); o[P.fRz] = 0.02 - down * (0.1 + 0.13 * max(0, -kick));
-  o[P.fLp] = 0.9 * down; o[P.fRp] = 0.9 * down; o[P.headP] = -0.75 * down * smooth((t - 0.3) / 0.2); o[P.headR] = 0.1 * kick;
-  o[P.eye] = t < 0.5 ? 1.25 : 0.5 + 0.5 * up; o[P.mouth] = 0.9 * (1 - smooth((t - 0.5) / 0.4)); o[P.browY] = 0.8 * (1 - up); o[P.browT] = 0.6;
+  const t = c.tm, up = smooth((t - 1.18) / 0.5), low = smooth((t - 0.2) / 0.5) * (1 - up), dizzy = smooth((t - 0.55) / 0.2) * (1 - smooth((t - 1.65) / 0.4));
+  o[P.squash] = 1 - 0.36 * low; o[P.lean] = 0.85 * low * (1 - 0.3 * up); o[P.headP] = -0.45 * low + 0.1 * dizzy;
+  hands(o, mix(0.33, 0.2, low), mix(0.04, 0.0, low), mix(0.05, 0.4, low), mix(-0.33, -0.2, low), mix(0.04, 0.0, low), mix(0.05, 0.4, low));
+  o[P.fLz] = 0.02 + 0.13 * low; o[P.fRz] = 0.02 - 0.16 * low; o[P.fRp] = 0.7 * low; o[P.fLx] = 0.115 + 0.05 * low; o[P.fRx] = -0.115 - 0.05 * low;
+  o[P.headR] = 0.2 * sin(t * 9) * dizzy; o[P.sway] = 0.07 * sin(t * 9 - 0.8) * dizzy;
+  o[P.eye] = t < 0.4 ? 1.35 : mix(0.35, 1, smooth((t - 1.2) / 0.3)); o[P.mouth] = t < 0.4 ? 1 : 0.55 * (1 - smooth((t - 1.3) / 0.4)); o[P.browY] = t < 0.45 ? 1 : 0.3; o[P.browT] = 0.8 * (1 - smooth((t - 1.5) / 0.3)); o[P.gazeX] = 0.8 * sin(t * 11) * dizzy; o[P.gazeY] = 0.8 * cos(t * 11) * dizzy;
 };
 const caught: Clip = (o, c) => {
   const j = outCubic(span(c.tm, 0, 0.14)), hop = sin(PI * span(c.tm, 0, 0.34)), tr = sin(c.tm * 38) * 0.012;
@@ -153,7 +151,6 @@ const dance: Clip = (o, c) => {
 };
 
 // ---- mischief and manners ----
-const hands = (o: Pose, lx: number, ly: number, lz: number, rx: number, ry: number, rz: number) => { o[P.hLx] = lx; o[P.hLy] = ly; o[P.hLz] = lz; o[P.hRx] = rx; o[P.hRy] = ry; o[P.hRz] = rz; };
 /** Smooth path through key values at given times. */
 const keys = (t: number, k: [number, number][]) => { let i = 0; while (i < k.length - 1 && t > k[i + 1][0]) i++; if (i >= k.length - 1) return k[k.length - 1][1]; return mix(k[i][1], k[i + 1][1], smooth(span(t, k[i][0], k[i + 1][0]))); };
 /** Guilty glance: head whips to one side, holds, whips to the other. */
@@ -294,7 +291,7 @@ const N_CLIPS = 40;
 /** What is in the hands during a clip. */
 export const TOOL: Record<number, string> = { [MODE.GRAB]: 'chicken', [MODE.STASH]: 'chicken', [MODE.GIVE]: 'chicken', [MODE.TAKE]: 'chicken', [MODE.CRABS]: 'crab', [MODE.TAGS]: 'gun', [MODE.EAT]: 'sausage', [MODE.STICK]: 'paper' };
 /** Seconds for a new action to take over. Hits are quick, attitudes are lazy. */
-const FADE: Record<number, number> = { [MODE.FALL]: 0.03, [MODE.PUSH]: 0.035, [MODE.WHISTLE]: 0.035, [MODE.CAUGHT]: 0.03, [MODE.STATUE]: 0.045, [MODE.ASKED]: 0.05, [MODE.GIVE]: 0.05, [MODE.TAKE]: 0.05 };
+const FADE: Record<number, number> = { [MODE.FALL]: 0.1, [MODE.PUSH]: 0.035, [MODE.WHISTLE]: 0.035, [MODE.CAUGHT]: 0.03, [MODE.STATUE]: 0.045, [MODE.ASKED]: 0.05, [MODE.GIVE]: 0.05, [MODE.TAKE]: 0.05 };
 const tmp = new Float32Array(PN);
 
 /** Per-character animation state: clip weights plus springs for the loose parts. */
@@ -305,7 +302,7 @@ export class Animator {
   mode = 0;
   phase: number; seed: number;
   speed = 0; vx = 0; vz = 0; t = 0; blink = 2;
-  lean = 0; leanV = 0; sway = 0; swayV = 0; headLag = 0; headLagV = 0; sq = 0; sqV = 0; yawPrev = 0;
+  lean = 0; leanV = 0; sway = 0; swayV = 0; headLag = 0; headLagV = 0; /** Hair, skirts and hats: how far they trail, sideways and forwards. */ flowX = 0; flowXV = 0; flowZ = 0; flowZV = 0; sq = 0; sqV = 0; yawPrev = 0;
   /** Springy belly with a chicken in it (0-1), and how much a mannequin is being carried. */
   belly = 0; bellyV = 0; haul = 0; pit = 0; cheeks = 0; tool = ''; haulX = 0; haulZ = 1;
   constructor(seed: number) { this.seed = seed; this.phase = seed % 1; this.w[0] = 1; }
@@ -365,6 +362,8 @@ export class Animator {
       this.leanV += ((fwd * 0.017 - this.lean) * 170 - this.leanV * 13) * h; this.lean += this.leanV * h;
       this.swayV += ((-side * 0.013 - this.sway) * 170 - this.swayV * 13) * h; this.sway += this.swayV * h;
       this.headLagV += ((-clamp(turn / dt, -8, 8) * 0.045 - this.headLag) * 130 - this.headLagV * 14) * h; this.headLag += this.headLagV * h;
+      this.flowXV += ((clamp(side * 0.05 + (turn / dt) * 0.07, -0.9, 0.9) - this.flowX) * 120 - this.flowXV * 7.5) * h; this.flowX += this.flowXV * h;
+      this.flowZV += ((clamp(fwd * 0.05 + o[P.rootY] * 1.4, -0.9, 0.9) - this.flowZ) * 120 - this.flowZV * 7.5) * h; this.flowZ += this.flowZV * h;
       this.sqV += ((-abs(fwd) * 0.0045 - this.sq) * 260 - this.sqV * 15) * h; this.sq += this.sqV * h;
       this.bellyV += (((extra.belly ? 1 : 0) - this.belly) * 210 - this.bellyV * 11 + clamp(o[P.rootY], -0.1, 0.1) * 60 * this.belly) * h; this.belly = max(0, this.belly + this.bellyV * h);
     }

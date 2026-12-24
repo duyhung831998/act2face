@@ -3,8 +3,14 @@ const N = Math.PI, E = Math.PI / 2, W = -Math.PI / 2;
 export const scenes = {
   menu: { set: () => 0 }, start: { set: () => 0, t: 0.2 },
   meat: { set: at(-17, -11, N + 0.15) }, fish: { set: at(-3.5, -9.4, N) }, taste: { set: at(8, -9.6, N - 0.2) }, music: { set: at(18.5, -10, 2.2) }, clothes: { set: at(-15.4, 0.6, -2.3) }, dry: { set: at(-6, -0.6, E) }, tech: { set: at(11.5, -0.2, 1.8) }, toys: { set: at(-15.5, 10.4, -1.9) }, fruit: { set: at(13, 11.2, N) }, front: { set: at(3, 14, -2) }, exit: { set: at(14.5, 9.8, 0) }, desk: { set: at(18.8, 12.4, 1.45) }, locker: { set: at(-12, 12.6, 0) }, pit: { set: at(-19.4, 9.4, 0.8) },
-  squeeze: { set: at(-7, -5.2, 0, 0.3) },
+  squeeze: { after: () => ({ box: __game.inside.uBox.value.toArray(), k: __game.inside.uIn.value, cam: __game.camera.position.toArray() }), set: at(-7, -5.2, 0, 0.3) },
   over: { set: () => { const p = __sim.players[0]; p.caught = true; __sim.ents = __sim.ents.filter((e) => e !== p.ent); p.ent = null; __sim.sendEnts(); __sim.sendState(); __sim.sendPick(); __game.cam(3.14, 0.3); }, t: 1 },
+  // a shove into the shelves, seen at several moments (x, z of the victim; the pusher stands behind)
+  shove: { after: () => ({ box: __game.inside.uBox.value.toArray(), k: __game.inside.uIn.value, cam: __game.camera.position.toArray() }), set: () => { const s = __sim, e = s.players[0].ent, n = s.ents.find((q) => !q.pid && !q.guard && !q.look.skirt); s.ents.forEach((q) => { if (q !== e && q !== n && Math.hypot(q.x + 5, q.z + 0.7) < 3.4) { q.x = 9; q.z = 13; } }); e.x = -5.2; e.z = -0.2; e.yaw = Math.PI + 0.35; e.vx = e.vz = 0; n.x = -5.55; n.z = -1.15; n.yaw = 1.2; n.vx = n.vz = 0; n.mode = 0; n.brain.stop(400); s.time = 200; __game.cam(Math.PI + 0.9, 0.3); }, t: 0.7 },
+  shove1: { set: () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' })); }, t: 0.45 }, shove2: { set: () => 0, t: 0.2 }, shove3: { set: () => 0, t: 0.25 }, shove4: { set: () => 0, t: 0.6 }, shove5: { set: () => 0, t: 0.45 }, shove6: { set: () => 0, t: 0.6 },
+  // the sample corner (DIST=dist-mau WARM=9)
+  mau1: { set: () => 0, t: 0.1 }, mau2: { set: () => { __game.cam(Math.PI / 2 + 0.7, 0.22); const e = __sim.players[0].ent; e.x = -2.6; e.z = -1.0; }, t: 1 }, mau3: { set: () => { const e = __sim.players[0].ent; e.x = -9.4; e.z = 2.9; e.yaw = 1.57; __game.cam(Math.PI / 2, 0.15); }, t: 1 }, mau4: { set: () => { const e = __sim.players[0].ent; e.x = 2; e.z = 0.9; e.yaw = 0; __game.cam(Math.PI + 0.2, 0.2); }, t: 1 },
+  trip1: { set: () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR' })); }, t: 0.3 }, trip2: { set: () => 0, t: 0.35 }, trip3: { set: () => 0, t: 0.7 }, trip4: { set: () => 0, t: 0.6 },
   // --- things happening ---
   doneall: { set: () => { const s = __sim; const e = s.players[0].ent; e.x = 1.2; e.z = 8.4; __game.cam(2.8, 0.2); s.time = 200; s.done |= 64; s.nextEvent = 99; }, t: 1.1 },
   crabs: { set: () => { const s = __sim; const e = s.players[0].ent; e.x = -4; e.z = -8.8; __game.cam(3.14, 0.35); s.done |= 2; }, t: 3 },

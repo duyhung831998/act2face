@@ -75,3 +75,6 @@ button small { display: block; font-size: 13px; font-weight: 600; line-height: 1
 .lots h2 { font-size: 36px; margin-bottom: 16px; } .lots ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; width: min(340px, 86vw); } .lots li { background: rgba(255,255,255,.12); border-radius: 14px; padding: 10px 18px 6px; font-size: 22px; font-weight: 800; }
 .lots li.on { background: var(--yellow); color: var(--ink); scale: 1.04; } .lots li.win { animation: pop .45s cubic-bezier(.2,1.6,.4,1) both; }
 .you { animation: pop .45s cubic-bezier(.2,1.6,.4,1) both; border-radius: 26px; padding: 30px 44px 26px; width: min(520px, 92vw); } .you.a { background: var(--red); } .you.g { background: #2c5fae; box-shadow: 0 0 0 5px #fff; } .you span { font-size: 22px; } .you b { display: block; font-size: 62px; line-height: 1.05; font-weight: 800; } .you p { margin: 10px 0 0; font-size: 19px; }
+
+/* sample corner: nothing on screen but the picture and the keys */
+.mau :is(#top, #role, #team, #secret, #mini, #event, #banner, #watched, #qte, #prompt, #zone, #cover, #draw) { display: none !important; }

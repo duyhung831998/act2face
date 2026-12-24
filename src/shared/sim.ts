@@ -504,7 +504,7 @@ export class Sim {
     if (!o) return;
     const a = Math.atan2(o.x - e.x, o.z - e.z);
     o.prompt = null; setMode(o, MODE.FALL);
-    o.vx = Math.sin(a) * 4.6; o.vz = Math.cos(a) * 4.6; o.yaw = a; // falls flat on the face, away from the pusher
+    o.vx = Math.sin(a) * 4.6; o.vz = Math.cos(a) * 4.6; // keeps facing where it faced, so a push from the side tumbles sideways
     if (p && this.live) { p.stats.pushes++; if (o.pid) this.advance(p, 1, 1, Math.min(2, this.players.length - 1)); }
   }
   private ask(g: Ent) {

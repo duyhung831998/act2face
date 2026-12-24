@@ -49,6 +49,8 @@ export const sfx = {
   whistle(x: number, z: number) { const o = at(x, z, 40); for (let i = 0; i < 9; i++) tone(o, 2300 + (i % 2) * 260, 2380 + (i % 2) * 200, 0.12 + i * 0.045, 0.06, 0.4, 'square'); noise(o, 0.12, 0.42, 0.5, 2600, 3); },
   push(x: number, z: number, hit: boolean) { const o = at(x, z); noise(o, 0.1, 0.16, 0.7, 700); if (hit) { tone(o, 260, 90, 0.17, 0.16, 0.8); this.thud(x, z, 0.46); babble(o, 330, 2, 0.9, 0.14, true); } },
   thud(x: number, z: number, when = 0) { const o = at(x, z); tone(o, 120, 48, when, 0.22, 1); noise(o, when, 0.1, 0.6, 260, 0.7, 'lowpass'); },
+  /** Tins and jars hitting the tiles. */
+  clack(x: number, z: number) { const o = at(x, z); tone(o, 700 + Math.random() * 900, 420, 0, 0.05, 0.12, 'triangle'); noise(o, 0, 0.05, 0.16, 1800 + Math.random() * 1500); },
   slip(x: number, z: number) { const o = at(x, z); tone(o, 500, 1700, 0, 0.24, 0.3, 'triangle'); this.thud(x, z, 0.3); babble(o, 380, 3, 0.8, 0.05, true); },
   done() { const o = here(); [523, 659, 784, 1047].forEach((f, i) => tone(o, f, f, i * 0.08, 0.24, 0.35, 'triangle')); },
   mission() { const o = here(); [659, 784, 988, 1319, 1568].forEach((f, i) => tone(o, f, f, i * 0.07, 0.3, 0.3, 'square')); },

@@ -1,16 +1,27 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { AISLES, Goods } from './goods.ts';
+import { LAMPS } from './light.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOXES, CEILING, DOORS, EXIT, HALF_D, HALF_W, PIT, SHELF_H, STATIONS, WET, ZONES, type Box } from '../shared/map.ts';
 
 /** Screen-space porthole: things between the camera and you dissolve around your character. */
 export const hole = { uHole: { value: new THREE.Vector4(0, 0, 0, 0) } }; // x, y, radius in pixels; w = distance to you
+/** The shelf the camera is backed into (x0, z0, x1, z1): its near stretch goes completely, instead of filling the lens. */
+export const inside = { uBox: { value: new THREE.Vector4(0, 0, 0, 0) }, uIn: { value: 0 } };
 export function porthole<T extends THREE.Material>(m: T): T {
   m.onBeforeCompile = (s) => {
-    s.uniforms.uHole = hole.uHole;
-    s.fragmentShader = 'uniform vec4 uHole;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-      if (uHole.z > 0.0 && 1.0 / gl_FragCoord.w < uHole.w - 0.3) {
-        float open = 1.0 - smoothstep(0.72, 1.0, distance(gl_FragCoord.xy, uHole.xy) / uHole.z);
+    s.uniforms.uHole = hole.uHole; s.uniforms.uBox = inside.uBox; s.uniforms.uIn = inside.uIn;
+    s.vertexShader = 'varying vec3 vPH;\n' + s.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 ph = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        ph = instanceMatrix * ph;
+      #endif
+      vPH = (modelMatrix * ph).xyz; }`);
+    s.fragmentShader = 'uniform vec4 uHole, uBox; uniform float uIn; varying vec3 vPH;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if (uHole.z > 0.0) { // things melt away, more so the nearer they are to the lens
+        float open = (1.0 - smoothstep(0.72, 1.0, distance(gl_FragCoord.xy, uHole.xy) / uHole.z)) * (1.0 - smoothstep(uHole.w - 0.5, uHole.w - 0.2, 1.0 / gl_FragCoord.w));
+        if (uIn > 0.0 && vPH.y > 0.005 && vPH.x > uBox.x && vPH.z > uBox.y && vPH.x < uBox.z && vPH.z < uBox.w) open = max(open, min(1.0, uIn * 1.05) * (1.0 - smoothstep(4.6, 5.6, distance(vPH.xz, cameraPosition.xz))));
         float grain = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
         if (open > grain) discard;
       }`);
@@ -31,10 +42,10 @@ type Look = 'matte' | 'gloss' | 'metal' | 'glow' | 'glass';
 class Batch {
   private sets = new Map<string, THREE.BufferGeometry[]>();
   private c = new THREE.Color();
-  add(g: THREE.BufferGeometry, color: string, look: Look = 'matte') {
+  add(g: THREE.BufferGeometry, color: string, look: Look = 'matte', shade?: (x: number, y: number, z: number) => number) {
     const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv');
     const n = q.attributes.position.count, a = new Float32Array(n * 3); this.c.set(color);
-    for (let i = 0; i < n; i++) { a[i * 3] = this.c.r; a[i * 3 + 1] = this.c.g; a[i * 3 + 2] = this.c.b; }
+    const p = q.attributes.position; for (let i = 0; i < n; i++) { const k = shade ? shade(p.getX(i), p.getY(i), p.getZ(i)) : 1; a[i * 3] = this.c.r * k; a[i * 3 + 1] = this.c.g * k; a[i * 3 + 2] = this.c.b * k; }
     q.setAttribute('color', new THREE.BufferAttribute(a, 3)); q.computeBoundingBox();
     const b = q.boundingBox!, k = `${look}|${Math.floor((b.min.x + b.max.x) / 2 / 12)}|${Math.floor((b.min.z + b.max.z) / 2 / 12)}`;
     const s = this.sets.get(k); if (s) s.push(q); else this.sets.set(k, [q]);
@@ -51,13 +62,14 @@ class Batch {
   }
 }
 
+export const LIGHT = { sky: 1.15, sun: 2.5, room: 0.45 };
 export function buildScene() {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#bfe4f2');
-  const hemi = new THREE.HemisphereLight('#fff8ec', '#d9ab8c', 1.75); scene.add(hemi);
-  const sun = new THREE.DirectionalLight('#fff0d6', 2.1);
+  const hemi = new THREE.HemisphereLight('#fff4e2', '#c08a6a', LIGHT.sky); scene.add(hemi);
+  const sun = new THREE.DirectionalLight('#fff0d6', LIGHT.sun);
   sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4;
-  Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, near: 2, far: 44 });
+  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 2, far: 44 });
   scene.add(sun, sun.target);
 
   const batch = new Batch(), r = rnd(11);
@@ -116,7 +128,7 @@ export function buildScene() {
   ceil.position.y = CEILING; scene.add(ceil);
   const lamps: THREE.Mesh[] = [];
   const lampM = new THREE.MeshBasicMaterial({ color: '#fffbee' });
-  for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.36).rotateX(Math.PI / 2), lampM); m.position.set(-20 + i * 8, CEILING - 0.06, -14 + j * 7); scene.add(m); lamps.push(m); }
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) { const lx = -20 + i * 8, lz = -14 + j * 7; if (LAMPS.some((q) => Math.hypot(q[0] - lx, q[1] - lz) < 4)) continue; const m = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.36).rotateX(Math.PI / 2), lampM); m.position.set(-20 + i * 8, CEILING - 0.06, -14 + j * 7); scene.add(m); lamps.push(m); }
   // painted beams break up the ceiling without blocking the view from above
   const beam = new THREE.MeshStandardMaterial({ color: '#cdb795', roughness: 0.9 });
   for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.3, HALF_D * 2).rotateX(Math.PI / 2), beam); m.position.set(-20 + i * 8 + 4, CEILING - 0.04, 0); scene.add(m); }
@@ -133,7 +145,7 @@ export function buildScene() {
   const gs = (x: number, y: number, z: number, rad: number, c: string, sy = 1, sx = 1) => goods.push({ g: 'ball', x, y, z, w: rad * sx, h: rad * sy, d: rad, c, ry: 0 });
   const pickC = (a: string[]) => a[Math.floor(r() * a.length)];
   const mid = (b: Box) => [(b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, b.x1 - b.x0, b.z1 - b.z0] as const;
-  let shelfN = 0;
+  let shelfN = 0; const wares = new Goods();
   const DRY = [['#e8483f', '#ffc93c', '#fff6e0'], ['#37c5b4', '#5a8dee', '#fff6e0'], ['#ff9a4d', '#8ed16f', '#ffe9a8'], ['#a07be0', '#ff9ec4', '#fff6e0'], ['#d9483b', '#8c5a34', '#ffd9a0'], ['#5a8dee', '#ffc93c', '#e6f1ff'], ['#8ed16f', '#37c5b4', '#fff6e0'], ['#ff6b5e', '#ff9ec4', '#ffe0d6']];
   const DNAMES = ['MÌ GÓI', 'SỮA', 'BÁNH KẸO', 'GIẤY', 'NƯỚC MẮM', 'NƯỚC NGỌT', 'GẠO', 'DẦU GỘI'];
 
@@ -141,26 +153,28 @@ export function buildScene() {
     const [x, z, w, d] = mid(b);
     switch (b.kind) {
       case 'shelf': case 'shelfz': {
-        const zz = b.kind === 'shelfz', L = zz ? d : w, D = zz ? w : d, set = DRY[shelfN % 8], frame = ['#c98d57', '#b9774a', '#8fa3b8', '#d8a25f'][shelfN % 4];
-        const put = (u: number, y: number, v: number, a: number, h: number, dd: number, c: string, rad = 0.03, look: Look = 'matte') => zz ? B(x + v, y, z + u, dd, h, a, c, look, rad) : B(x + u, y, z + v, a, h, dd, c, look, rad);
-        put(0, 0, 0, L, 0.14, D, frame); put(0, 0.1, 0, L - 0.05, SHELF_H - 0.12, 0.07, '#fff3dc', 0.01); put(0, SHELF_H - 0.08, 0, L, 0.08, D, frame);
-        for (const s of [-1, 1]) put(s * (L / 2 - 0.05), 0, 0, 0.1, SHELF_H, D, frame);
-        const tiers = [0.14, 0.72, 1.28, 1.84, 2.4];
-        for (const y of tiers.slice(1)) put(0, y - 0.05, 0, L - 0.1, 0.05, D - 0.04, '#fff3dc', 0.01);
-        for (const y of tiers) for (const s of [-1, 1]) {
-          put(0, y - 0.05, s * (D / 2 - 0.02), L - 0.2, 0.06, 0.03, set[1], 0.01);
-          let u = -L / 2 + 0.16;
+        const zz = b.kind === 'shelfz', L = zz ? d : w, D = zz ? w : d, set = DRY[shelfN % 8], frame = ['#b97b45', '#a9683c', '#7d8fa6', '#c08c4c'][shelfN % 4], line = AISLES[shelfN % 8], tiers = [0.16, 0.74, 1.3, 1.86, 2.42];
+        /** Darker towards the middle and up under the next board, where lamplight cannot reach. */
+        const dim = (px: number, py: number, pz: number) => { const v = Math.abs(zz ? px - x : pz - z) / (D / 2); let k = 1; for (let i = 0; i < 5; i++) { const y0 = tiers[i], y1 = tiers[i + 1] ?? SHELF_H; if (py >= y0 - 0.02 && py < y1) { const q = (py - y0) / (y1 - y0); k = 0.42 + 0.58 * (1 - q) ** 0.8; } } return Math.min(1, k + (1 - k) * v ** 3); };
+        const put = (u: number, y: number, v: number, a: number, h: number, dd: number, c: string, rad = 0.03, look: Look = 'matte', shade?: typeof dim) => { const [bw, bd] = zz ? [dd, a] : [a, dd]; batch.add(place(new RoundedBoxGeometry(bw, h, bd, 1, Math.min(rad, bw / 2.02, h / 2.02, bd / 2.02)), zz ? x + v : x + u, y + h / 2, zz ? z + u : z + v), c, look, shade); };
+        put(0, 0, 0, L - 0.04, 0.1, D - 0.1, '#5b4636'); put(0, 0.09, 0, L, 0.07, D, frame); put(0, SHELF_H - 0.1, 0, L + 0.06, 0.1, D + 0.06, frame, 0.04);
+        for (let i = 0; i < 5; i++) for (const s of [-1, 1]) { const y0 = tiers[i], y1 = tiers[i + 1] ?? SHELF_H - 0.05, g = new THREE.PlaneGeometry(L - 0.1, y1 - y0, 1, 4).rotateY(s > 0 ? 0 : Math.PI); batch.add(place(g, zz ? x + s * 0.035 : x, (y0 + y1) / 2, zz ? z : z + s * 0.035, 0, zz ? Math.PI / 2 : 0), '#ffe7bf', 'matte', dim); }
+        for (const s of [-1, 1]) { put(s * (L / 2 - 0.045), 0, 0, 0.09, SHELF_H, D, frame); put(s * (L / 2 + 0.005), 0.35, 0, 0.02, SHELF_H - 0.8, D - 0.22, shade(frame, 0.8), 0.01); }
+        for (const y of tiers.slice(1)) put(0, y - 0.05, 0, L - 0.1, 0.05, D - 0.04, '#ffe9c6', 0.01);
+        tiers.forEach((y, tier) => { for (const s of [-1, 1]) {
+          put(0, y - 0.085, s * (D / 2 - 0.005), L - 0.18, 0.1, 0.03, set[0], 0.012); put(0, y + 0.012, s * (D / 2 - 0.005), L - 0.18, 0.012, 0.034, '#fff3dc', 0.004);
+          let u = -L / 2 + 0.17, last = -1; const ry = zz ? (s > 0 ? Math.PI / 2 : -Math.PI / 2) : s > 0 ? 0 : Math.PI;
           while (u < L / 2 - 0.3) {
-            const kind = r(), n = 1 + Math.floor(r() * 4), gw = y > 2 ? 0.36 + r() * 0.16 : 0.17 + r() * 0.14, h = Math.min(0.46, y > 2 ? 0.36 + r() * 0.1 : 0.24 + r() * 0.22), c = kind < 0.75 ? pickC(set) : pickC(PAL);
-            if (r() < 0.05) { u += gw * 1.6; continue; } // a gap where something sold out
-            for (let i = 0; i < n && u < L / 2 - 0.12 - gw; i++, u += gw + 0.025) {
-              const v = s * (D / 2 - 0.2 + r() * 0.03), px = zz ? x + v : x + u + gw / 2, pz = zz ? z + u + gw / 2 : z + v;
-              if (kind < 0.24 && y < 2) { gb(px, y, pz, gw * 0.78, h * 0.72, gw * 0.78, c, 0.78); gs(px, y + h * 0.78, pz, gw * 0.2, '#fff6e0', 1.2); }
-              else { gb(px, y, pz, zz ? 0.26 : gw, h, zz ? gw : 0.26, c, (r() - 0.5) * 0.1); if (h > 0.3 && r() < 0.75) gb(zz ? x + s * (D / 2 - 0.05) : px, y + h * 0.35, zz ? pz : z + s * (D / 2 - 0.05), zz ? 0.03 : gw * 0.6, h * 0.34, zz ? gw * 0.6 : 0.03, '#fffaf0'); }
+            let pi = Math.floor(r() * line.length); if (pi === last) pi = (pi + 1) % line.length; last = pi; const p = line[pi], room = (tiers[tier + 1] ?? SHELF_H - 0.1) - y - 0.09, k = Math.min(tier === 4 ? 1.12 : 1.06, room / p.h), gw = p.w * k, n = 2 + Math.floor(r() * 4), u0 = u;
+            for (let i = 0; i < n && u + gw < L / 2 - 0.11; i++, u += gw + 0.018) {
+              if (r() < 0.045) continue; // somebody bought it
+              const v = s * (D / 2 - 0.05 - (p.d * k) / 2 - r() * 0.02), c = u + gw / 2, turn = (r() - 0.5) * 0.12; let y1 = y; const low = p.h * k < room * 0.46 ? 2 : 1;
+              for (let q = 0; q < low; q++, y1 += p.h * k) wares.add(p, zz ? x + v : x + c, y1, zz ? z + c : z + v, ry + turn, k);
             }
-            u += 0.05;
+            if (u > u0 + 0.1) { const c = (u0 + u) / 2, v = s * (D / 2 + 0.012); wares.price(zz ? x + v : x + c, y - 0.078, zz ? z + c : z + v, ry); }
+            u += 0.05; if (u + 0.14 > L / 2 - 0.11) break;
           }
-        }
+        } });
         const t = text(DNAMES[shelfN % 8], set[0]);
         for (const s of [-1, 1]) zz ? plane(t, 1.3, 0.325, x, 3.2, z + s * (d / 2 + 0.01), s > 0 ? 0 : Math.PI) : plane(t, 1.3, 0.325, x + s * (w / 2 + 0.01), 3.2, z, s * Math.PI / 2);
         shelfN++; break;
@@ -240,7 +254,11 @@ export function buildScene() {
   hang('CỬA KHO', -23.4, -9.4, 1.1, '#5c6b80', Math.PI / 2, 2.6); hang('CỬA KHO', 23.4, 5.6, 1.1, '#5c6b80', Math.PI / 2, 2.6); hang('CỬA KHO', -23.4, 14.6, 1.1, '#5c6b80', Math.PI / 2, 2.6);
   // doormat
   B(EXIT.x, 0, 15.9, 4.2, 0.02, 1.5, '#b5533c', 'matte', 0.01);
-  batch.build(scene);
+  // pendant lamps with a soft shaft of light
+  const shaft = canvasTex(4, 128, (g) => { const q = g.createLinearGradient(0, 0, 0, 128); q.addColorStop(0, 'rgba(255,226,170,.55)'); q.addColorStop(0.45, 'rgba(255,220,160,.16)'); q.addColorStop(1, 'rgba(255,220,160,0)'); g.fillStyle = q; g.fillRect(0, 0, 4, 128); }), shaftM = new THREE.MeshBasicMaterial({ map: shaft, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity: 0.5 });
+  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, 12, 8), lampM, LAMPS.length), shafts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.24, 1.25, 2.9, 24, 1, true).translate(0, -1.45, 0), shaftM, LAMPS.length); shafts.renderOrder = 3; shafts.frustumCulled = false; scene.add(bulbs, shafts);
+  LAMPS.forEach(([x, z], i) => { C(x, 3.72, z, 0.012, 0.012, CEILING - 3.72, '#5b4636', 'matte', 6); C(x, 3.66, z, 0.05, 0.07, 0.1, '#ffc93c', 'gloss', 12); batch.add(place(new THREE.LatheGeometry([[0.06, 0.2], [0.1, 0.17], [0.2, 0.1], [0.28, 0], [0.27, 0], [0.19, 0.08], [0.05, 0.16]].map(([a, h]) => new THREE.Vector2(a, h)), 22), x, 3.48, z), ['#e8483f', '#37b5a6', '#ffb92e'][i % 3], 'gloss'); const m = new THREE.Matrix4().makeTranslation(x, 3.53, z); bulbs.setMatrixAt(i, m); shafts.setMatrixAt(i, m.makeTranslation(x, 3.47, z)); });
+  batch.build(scene); wares.build(scene);
 
   // goods, instanced by area so off-screen shelves cost nothing
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), C1 = new THREE.Color();
@@ -264,6 +282,13 @@ export function buildScene() {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false })); sp.position.set(s.x + Math.sin(s.yaw) * 0.7, 2.15, s.z + Math.cos(s.yaw) * 0.7); sp.renderOrder = 5; sp.visible = false; scene.add(sp);
     return sp;
   });
-  return { scene, markers, hemi, sun, lampM, exitSign, plane, text };
+  return { scene, markers, hemi, sun, lampM, shaftM, wares, exitSign, plane, text };
 }
 export type Built = ReturnType<typeof buildScene>;
+
+/** What shiny things reflect: a warm room with bright panels overhead. */
+export function studio(renderer: THREE.WebGLRenderer) {
+  const s = new THREE.Scene(), box = (c: string, k: number, x: number, y: number, z: number, w: number, h: number, d: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), side: THREE.DoubleSide })); m.position.set(x, y, z); s.add(m); };
+  box('#d9b48c', 0.75, 0, 0, 0, 20, 10, 20); box('#fff3dc', 9, -4, 4.9, 0, 1.2, 0.1, 9); box('#fff3dc', 9, 4, 4.9, 0, 1.2, 0.1, 9); box('#ffd9a0', 3, 0, 1, 9.8, 7, 4, 0.1); box('#a9d4ff', 2.2, 9.8, 1, 0, 0.1, 4, 7); box('#8a5a3c', 0.6, 0, -4.9, 0, 20, 0.1, 20);
+  const g = new THREE.PMREMGenerator(renderer), t = g.fromScene(s, 0.04).texture; g.dispose(); return t;
+}

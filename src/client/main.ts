@@ -1,19 +1,24 @@
 import './style.css';
 import * as THREE from 'three';
-import { buildScene, hole } from './scene.ts';
+import './light.ts';
+import { buildScene, hole, inside, studio } from './scene.ts';
 import { CCTV, drawMap, World, type Ctx } from './world.ts';
 import { Crowd, type Actor } from './characters.ts';
 import { Animator, P } from './pose.ts';
+import { Rig } from './rig.ts';
+import { Sample } from './sample.ts';
+import { Fx as Dust } from './fx.ts';
 import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
 import { announce, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
 import { ACT, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
 import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
-import { BOXES, CHICKEN_DROP, DOORS, EXIT, HALF_D, HALF_W, inPit, inWet, lineClear, MANNEQUIN_DROP, SALES, ST, STATIONS, zoneAt } from '../shared/map.ts';
+import { BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, MANNEQUIN_DROP, SALES, ST, STATIONS, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const q = new URLSearchParams(location.search);
-const LAG = Number(q.get('lag')) || 0, JITTER = Number(q.get('jitter')) || 0, SOLO_ONLY = import.meta.env.VITE_SOLO === '1';
+const LAG = Number(q.get('lag')) || 0, JITTER = Number(q.get('jitter')) || 0, SOLO_ONLY = import.meta.env.VITE_SOLO === '1', MAU = import.meta.env.VITE_MAU === '1' ? new Sample() : null;
+if (MAU) document.body.classList.add('mau');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 type State = Extract<ServerMsg, { t: 'state' }>; type Fx = Extract<ServerMsg, { t: 'fx' }>;
 const store = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage may be blocked */ } } };
@@ -30,7 +35,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1.0;
 const built = buildScene(), { scene, markers } = built, world = new World(built);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 90);
-const crowd = new Crowd(scene);
+const crowd = new Crowd(scene), dust = new Dust(scene), wares = built.wares; scene.environment = studio(renderer);
 // Only you see this ring: it answers "which one am I?" in a crowd of lookalikes.
 const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.47, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 }));
 ring.position.y = 0.02; scene.add(ring);
@@ -119,6 +124,10 @@ function menu() {
   const asked = (q.get('room') ?? '').toUpperCase();
   const solos = `<p class="tight">Tập một mình với máy:</p><div class="row"><button class="teal" id="sa">Làm kẻ phá hoại</button><button class="blue" id="sg">Làm bảo vệ</button></div>
     <div class="row gap"><button id="how">Cách chơi</button><button id="set">Cài đặt</button></div>`;
+  if (MAU) {
+    panel.innerHTML = `<div class="card"><h1>Góc mẫu</h1><p>Khu Hàng khô với ánh sáng, nhân vật, cú ngã và hàng hóa làm mới. Không tính giờ, không bị bắt: cứ đi lại và xô người vào kệ.</p><div class="row"><button class="main" id="sa">Vào xem</button></div><div class="row gap"><button id="set">Cài đặt</button></div></div>`;
+    $('sa').onclick = () => { unlock(); soloMode = true; panel.innerHTML = ''; link = solo('Khách', false, handlers, LAG, JITTER); canvas.focus(); }; $('set').onclick = () => { unlock(); show('set'); }; return;
+  }
   const head = `<h1>Kẻ Phá Hoại</h1><p>Giả làm khách siêu thị, lén phá phách, đừng để bảo vệ tóm.</p>
     <label>Tên của bạn<input id="name" maxlength="16" value="${esc(myName)}" placeholder="Ví dụ: Tèo"></label>`;
   panel.innerHTML = SOLO_ONLY ? `<div class="card">${head}${solos}</div>`
@@ -217,7 +226,7 @@ function ui() {
   $('team').hidden = !$('team').innerHTML;
   $('secret').hidden = !secret || !playing || !!p?.guard; if (secret) $('secret').innerHTML = `<b>${secret.done ? 'Xong! +2' : 'Nhiệm vụ bí mật'}</b>${esc(secret.text)}`; $('secret').className = secret?.done ? 'done' : '';
   $('keys').hidden = ph === PHASE.REVEAL || ph === PHASE.FINAL;
-  $('keys').innerHTML = out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard && ph !== PHASE.LOBBY ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span>`
+  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard && ph !== PHASE.LOBBY ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span>`
     : KEYS.move + (ph === PHASE.LOBBY ? '' : `<span>${k('E')}phá</span><span>${k('Q')}chuyền gà</span>`) + `<span>${k('F')}xô</span>` + KEYS.act + (ph === PHASE.LOBBY ? `<span>${k('5')}nhảy</span>` : '');
   const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span>${ph === PHASE.LOBBY ? '' : `<b>${x.score}</b>`}</li>`).join('');
   if (ph === PHASE.LOBBY) {
@@ -265,6 +274,7 @@ addEventListener('keydown', (e) => {
     else if (snap && snap.ask > 0) { sfx.beep(false); } else act = ACT.ASK;
   }
   if (e.code === 'Space' && g) act = ACT.WHISTLE;
+  if (MAU && e.code === 'KeyR' && !e.repeat) MAU.trip(me);
   if (e.code === 'F3' || e.code === 'KeyP') $('fps').hidden = !$('fps').hidden;
 });
 addEventListener('keyup', (e) => down.delete(e.code));
@@ -295,21 +305,27 @@ const mates = () => (state?.players ?? []).filter((x) => x.ent && x.pid !== me &
 
 // ---------- camera ----------
 const focus = new THREE.Vector3(14, 0, 12), eye = new THREE.Vector3(), look = new THREE.Vector3(14, 1.35, 12), v3 = new THREE.Vector3();
-let arm = 4.4, inShelf = 0, camCut = true;
+let arm = 4.4, inShelf = 0, camCut = true, lean = 0, leanTo = 1;
 const TALL = BOXES.filter((b) => b.h > 1.5);
 /** Third person at head height. The view never climbs over the shelves: turn a corner to see round it. */
 function chase(x: number, z: number, yaw: number, pitch: number, want: number, dt: number) {
   const cp = Math.cos(pitch), bx = -Math.sin(yaw) * cp, bz = -Math.cos(yaw) * cp, by = Math.sin(pitch), y0 = 1.32;
-  let hard = want, soft = want, buried = 0;
+  let hard = want, soft = want, buried = 0, wall: (typeof TALL)[number] | undefined;
   for (let d = 0.3; d <= want; d += 0.1) {
     const px = x + bx * d, pz = z + bz * d, py = Math.min(2.72, y0 + by * d);
     if (Math.abs(px) > HALF_W - 0.25 || Math.abs(pz) > HALF_D - 0.25) { hard = Math.max(0.7, d - 0.1); break; }
-    if (soft === want && TALL.some((b) => py < b.h + 0.1 && px > b.x0 - 0.14 && px < b.x1 + 0.14 && pz > b.z0 - 0.14 && pz < b.z1 + 0.14)) soft = d - 0.12;
+    if (soft === want && (wall = TALL.find((b) => py < b.h + 0.1 && px > b.x0 - 0.14 && px < b.x1 + 0.14 && pz > b.z0 - 0.14 && pz < b.z1 + 0.14))) soft = d - 0.12;
   }
   const aim = Math.min(hard, Math.max(2.1, soft)); if (aim > soft + 0.05) buried = 1;
   arm += (aim - arm) * (1 - Math.exp(-dt * (aim < arm ? 16 : 3.2))); if (arm > hard) arm = hard;
+  if (buried && wall) inside.uBox.value.set(wall.x0 - 0.12, wall.z0 - 0.12, wall.x1 + 0.12, wall.z1 + 0.12);
   inShelf += (buried - inShelf) * (1 - Math.exp(-dt * 9));
-  eye.set(x + bx * arm, Math.max(0.35, Math.min(2.72, y0 + by * arm)), z + bz * arm); look.set(x, y0 + 0.05, z);
+  inside.uIn.value = inShelf < 0.02 ? 0 : inShelf;
+  // Squeezed against a shelf, look past the shoulder instead of at the back of a head.
+  const tight = Math.max(0, Math.min(1, (3.5 - arm) / 1.3)), rx = Math.cos(yaw), rz = -Math.sin(yaw), ex = x + bx * arm, ez = z + bz * arm, room = (s: number) => { let d = 0; while (d < 0.62 && free(ex + rx * s * (d + 0.1), ez + rz * s * (d + 0.1), 0.12) && free(x + rx * s * (d + 0.1), z + rz * s * (d + 0.1), 0.1)) d += 0.06; return d; };
+  const a = room(1), b = room(-1); if ((leanTo > 0 ? a : b) < 0.3 && (leanTo > 0 ? b : a) > 0.45) leanTo = -leanTo;
+  lean += (leanTo * Math.min(0.58, leanTo > 0 ? a : b) * tight * tight * (3 - 2 * tight) - lean) * (1 - Math.exp(-dt * 4.5));
+  eye.set(ex + rx * lean, Math.max(0.35, Math.min(2.72, y0 + by * arm + 0.18 * tight)), ez + rz * lean); look.set(x + rx * lean * 1.15, y0 + 0.05, z + rz * lean * 1.15);
 }
 const SPEC = { x: 0, z: 0 };
 
@@ -370,12 +386,17 @@ function hud(now: number) {
   minimap(now);
 }
 
-let last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, chatT = 0, workT = 0;
+let clack = 0, last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, chatT = 0, workT = 0;
 const steps = new Map<number, number>();
 function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number) {
   let dx = x - a.x, dz = z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
   a.x = x; a.z = z; a.yaw = yaw; a.paper = !!(flag & 2);
   a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7 });
+  const rig = (a.rig ??= new Rig()); rig.update(a, dt, dx, dz, inWet(a));
+  const e = rig.event, far = Math.hypot(a.x - focus.x, a.z - focus.z); // bodies raise dust and empty shelves
+  if (e.thud) { dust.thud(e.x, e.z, e.thud); dust.smack(e.x, 0.45, e.z, e.thud * 0.7); wares.knock(e.x, e.z, e.thud * 0.22); if (far < 9) sfx.thud(e.x, e.z, 0.5); if (far < 5) dust.shake = Math.max(dust.shake, (1 - far / 5) * 0.8 * e.thud); }
+  else if (e.bump) { dust.smack(e.x, 0.95, e.z, e.bump); wares.knock(e.x, e.z, 0.35 + e.bump * 0.65); if (far < 9) sfx.thud(e.x, e.z, 0.4); if (far < 5) dust.shake = Math.max(dust.shake, 0.6 * e.bump); }
+  if (mode === MODE.FALL) { const t = a.anim.tm[MODE.FALL]; const k = Math.max(0, Math.min(1, (t - 0.55) / 0.2, (1.95 - t) / 0.3)), h = rig.head.elements; if (k > 0) dust.stars(h[12], h[13] + 0.36, h[14], t, k); }
 }
 const newActor = (id: number, info: EntInfo, t: typeof tmp): Actor => { const a: Actor = { x: t.x, z: t.z, yaw: t.yaw, look: info.look, guard: info.guard, anim: new Animator(id * 0.618 + 0.1) }; a.anim.yawPrev = t.yaw; return a; };
 export function frame(nowMs: number, draw = true) {
@@ -386,7 +407,7 @@ export function frame(nowMs: number, draw = true) {
 
   const sent = link ? pred.step(dt, readInput) : null;
   if (sent) { if (!out.length) outFirst = sent.first; out.push(...sent.inputs); if (out.length >= 3) { link!.bin(encodeInputs(outFirst, out.splice(0, 30))); out.length = 0; } }
-  time.advance(now, dt);
+  MAU?.update(dt, me); time.advance(now, dt);
   const ph = state?.phase ?? -1, live = isLive(ph);
 
   // replay of whistle moments, during the reveal
@@ -419,6 +440,7 @@ export function frame(nowMs: number, draw = true) {
   }
   if (spec && follow >= 0) hole.uHole.value.z = innerHeight * ratio * (0.2 + inShelf * 1.6);
   if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  if (dust.shake > 0) { const k = dust.shake ** 2 * 0.07; eye.x += Math.sin(now * 51) * k; eye.y += Math.sin(now * 63 + 1) * k; look.x += Math.sin(now * 47 + 2) * k * 0.6; }
   camera.position.copy(eye); camera.lookAt(look); camera.updateMatrixWorld();
   focus.set(self && !spec && !replay ? self.x : look.x, 0, self && !spec && !replay ? self.z : look.z); if (cctv) focus.set(look.x, 0, look.z);
   v3.set(look.x, 0.8, look.z).project(camera); const u = hole.uHole.value; u.x = ((v3.x + 1) / 2) * innerWidth * ratio; u.y = ((v3.y + 1) / 2) * innerHeight * ratio; u.w = eye.distanceTo(look);
@@ -434,12 +456,13 @@ export function frame(nowMs: number, draw = true) {
   const s = snap, guardA = [...actors.values()].find((a) => a.guard) ?? null;
   const star = s?.ev === EV.STAR ? [...actors.entries()].find(([id]) => (flags.get(id) ?? 0) & 4)?.[1] ?? null : null;
   const ctx: Ctx = { dt, now, done: s && state && (live || ph === PHASE.REVEAL) ? s.done : 0, playing: live, escape: ph === PHASE.ESCAPE || ph === PHASE.REVEAL && !!s && s.done > 0 && result?.winner === 'actors', ev: live && s ? s.ev : 0, evWarn: !!s?.evWarn, sale: live && s?.ev === EV.SALE ? sale : null, star, guard: guardA, actors, modes, watched: !!s?.watched, focus, overview };
-  world.update(ctx);
+  world.update(ctx); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z); } }
 
   // sounds of people nearby
   for (const [id, a] of actors) {
     const f = Math.floor(a.anim.phase * 2); if (steps.get(id) === f) continue; steps.set(id, f);
     if (a.anim.speed > 0.8 && Math.hypot(a.x - focus.x, a.z - focus.z) < (id === selfId ? 99 : 7)) sfx.step(a.x, a.z, a.anim.speed > 3, inWet(a));
+    if (a.anim.speed > 3 && Math.hypot(a.x - focus.x, a.z - focus.z) < 12 && !inWet(a)) dust.step(a.x, a.z, a.anim.vx, a.anim.vz);
   }
   if (now - workT > 0.36) { workT = now; for (const [id, m] of modes) if (isWork(m)) { const a = actors.get(id); if (a) sfx.work(m - MODE.GRAB, a.x, a.z); } }
   if (now > chatT && actors.size) { chatT = now + 0.7 + Math.random() * 1.8; const l = [...actors.entries()].filter(([, a]) => Math.hypot(a.x - focus.x, a.z - focus.z) < 6 && !a.guard); if (l.length) { const [id, a] = l[Math.floor(Math.random() * l.length)]; sfx.mumble(a.x, a.z, id); } }
@@ -450,9 +473,9 @@ export function frame(nowMs: number, draw = true) {
   if (state && snap) {
     const hidden = ph === PHASE.PREP || live;
     if (replay) label('re', replay.clip.text, replay.clip.wrong ? 'bad' : 'good', replay.clip.x, 2.2, replay.clip.z, used);
-    else for (const pl of state.players) { const a = pl.ent && pl.pid !== me ? actors.get(pl.ent) : null; if (a && !cctv && !(pl.guard && self && live && (Math.hypot(a.x - self.x, a.z - self.z) > 13 || !lineClear(a.x, a.z, self.x, self.z, 0.02)))) label('p' + pl.pid, pl.name, hidden && !pl.guard ? 'mate' : ph === PHASE.REVEAL && !pl.guard ? 'mate big' : '', a.x, 1.78 + Math.max(0, a.anim.pose[P.rootY]), a.z, used); }
+    else if (!MAU) for (const pl of state.players) { const a = pl.ent && pl.pid !== me ? actors.get(pl.ent) : null; if (a && !cctv && !(pl.guard && self && live && (Math.hypot(a.x - self.x, a.z - self.z) > 13 || !lineClear(a.x, a.z, self.x, self.z, 0.02)))) label('p' + pl.pid, pl.name, hidden && !pl.guard ? 'mate' : ph === PHASE.REVEAL && !pl.guard ? 'mate big' : '', a.x, 1.78 + Math.max(0, a.anim.pose[P.rootY]), a.z, used); }
     if (p?.guard && live && !cctv && snap.target && snap.target < 200) { const a = actors.get(snap.target); if (a) label('mark', '!', 'mark', a.x, 1.66, a.z, used); }
-    if (self && live && !p?.guard) {
+    if (self && live && !p?.guard && !MAU) {
       const b = pred.body, far = (x: number, z: number) => Math.round(Math.hypot(x - self.x, z - self.z));
       if (ph === PHASE.ESCAPE) label('goal', `Lối ra ${far(EXIT.x, EXIT.z)} m`, 'goal', EXIT.x, 2.4, EXIT.z, used, true);
       else if (b?.load === 1) label('goal', `Tủ gửi đồ ${far(CHICKEN_DROP.x, CHICKEN_DROP.z)} m`, 'goal', CHICKEN_DROP.x, 2, CHICKEN_DROP.z, used, true);
@@ -463,7 +486,7 @@ export function frame(nowMs: number, draw = true) {
     }
     pins = pins.filter((x) => x.until > now); if (live && p?.guard && !cctv) pins.forEach((x, i) => label('pin' + i, x.text, 'bad', x.x, 2.3, x.z, used, true));
     markers.forEach((m, i) => {
-      m.visible = i < 7 && live && !p?.guard && !((snap!.done >> i) & 1) && !(i === ST.CHICKEN && world.chicken === 1) && !(i === ST.MANNEQUIN && world.mannequin.s === 'carry');
+      m.visible = !MAU && i < 7 && live && !p?.guard && !((snap!.done >> i) & 1) && !(i === ST.CHICKEN && world.chicken === 1) && !(i === ST.MANNEQUIN && world.mannequin.s === 'carry');
       if (!m.visible) return; if (i === ST.MANNEQUIN) { m.position.x = world.mannequin.x; m.position.z = world.mannequin.z; }
       const d = m.position.distanceTo(camera.position); m.position.y = 2.25 + Math.sin(now * 2.2 + i) * 0.05; m.scale.setScalar(overview ? 1.6 : Math.max(0.42, Math.min(1.5, d * 0.055))); m.material.opacity = d > 14 && !overview ? 0.55 : 1;
     });
@@ -478,5 +501,5 @@ export function frame(nowMs: number, draw = true) {
 menu(); void starAt;
 // Hooks for automated checks (frame-by-frame capture).
 const w = window as unknown as Record<string, unknown>;
-w.__game = { frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, eye, look };
+w.__game = { inside, frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, Rig, dust, wares, eye, look };
 if (!q.has('manual')) renderer.setAnimationLoop((t) => frame(t));

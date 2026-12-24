@@ -5,7 +5,7 @@ import { BOXES, collide, DOORS, EXIT, HALF_D, HALF_W, MANNEQUIN_HOME, PIT, ST, S
 import { MODE } from '../shared/motion.ts';
 import { EV, type MannequinState } from '../shared/protocol.ts';
 import { crabGeo, type Actor } from './characters.ts';
-import { canvasTex, FONT, PAL, porthole, rnd, type Built } from './scene.ts';
+import { canvasTex, FONT, LIGHT, PAL, porthole, rnd, type Built } from './scene.ts';
 
 const { sin, cos, PI, min, max, hypot } = Math;
 const ease = (x: number) => { x = min(1, max(0, x)); return x * x * (3 - 2 * x); };
@@ -111,7 +111,7 @@ export class World {
   update(c: Ctx) {
     const { dt, now } = c, { M, Q, E, S1, V } = this;
     // shadows follow you, moving in whole shadow-map pixels so edges never crawl
-    const L = this.sunDir, sun = this.built.sun, tex = 30 / 2048; this.sunRight.set(0, 1, 0).cross(L).normalize(); this.sunUp.copy(L).cross(this.sunRight);
+    const L = this.sunDir, sun = this.built.sun, tex = 26 / 2048; this.sunRight.set(0, 1, 0).cross(L).normalize(); this.sunUp.copy(L).cross(this.sunRight);
     V.set(c.focus.x, 0, c.focus.z); const a = V.dot(this.sunRight), b = V.dot(this.sunUp); V.addScaledVector(this.sunRight, Math.round(a / tex) * tex - a).addScaledVector(this.sunUp, Math.round(b / tex) * tex - b);
     sun.target.position.copy(V); sun.position.copy(V).addScaledVector(L, 22);
     const age = (i: number) => (this.since[i] < 0 ? -1 : now - this.since[i]);
@@ -177,7 +177,7 @@ export class World {
 
     // blackout: light sinks and comes back rather than snapping
     this.dark += ((c.ev === EV.DARK && !c.evWarn ? 1 : 0) - this.dark) * (1 - Math.exp(-dt * 6)); const dk = this.dark, flick = c.ev === EV.DARK && c.evWarn ? (sin(now * 31) * sin(now * 13) > 0.25 ? 0.55 : 1) : 1;
-    const { hemi, lampM } = this.built, tint = pt * 0.13; hemi.intensity = (1.75 * (1 - 0.86 * dk) - tint) * flick; hemi.color.set('#fff8ec').lerp(this.C.set('#6f86d8'), dk); sun.intensity = (2.1 * (1 - dk) - tint * 3) * flick; lampM.color.set('#fffbee').multiplyScalar((1 - 0.93 * dk) * flick);
+    const { hemi, lampM } = this.built, tint = pt * 0.13; hemi.intensity = (LIGHT.sky * (1 - 0.8 * dk) - tint) * flick; this.built.scene.environmentIntensity = LIGHT.room * (1 - 0.85 * dk) * flick; this.built.shaftM.opacity = 0.5 * (1 - dk) * flick; hemi.color.set('#fff8ec').lerp(this.C.set('#6f86d8'), dk); sun.intensity = (LIGHT.sun * (1 - dk) - tint * 3) * flick; lampM.color.set('#fffbee').multiplyScalar((1 - 0.93 * dk) * flick);
     const G = c.guard; this.beam.visible = dk > 0.05 && !!G; this.torch.intensity = G ? dk * 75 : 0;
     if (G && dk > 0.02) { this.torch.position.set(G.x + sin(G.yaw) * 0.3, 1.25, G.z + cos(G.yaw) * 0.3); this.torch.target.position.set(G.x + sin(G.yaw) * 6, 0.35, G.z + cos(G.yaw) * 6); this.beam.position.copy(this.torch.position); this.beam.lookAt(this.torch.target.position); }
     const star = c.ev === EV.STAR ? c.star : null; this.spot.visible = this.spotRing.visible = !!star; if (star) { this.spot.position.set(star.x, 0, star.z); this.spotRing.position.set(star.x, 0.02, star.z); this.spotRing.scale.setScalar(1 + 0.05 * sin(now * 6)); }
