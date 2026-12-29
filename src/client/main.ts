@@ -448,7 +448,7 @@ function hud(now: number) {
   minimap(now);
 }
 
-let clack = 0, last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, chatT = 0, workT = 0;
+let clack = 0, last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, workT = 0;
 const steps = new Map<number, number>();
 function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number, slippy = false) {
   let dx = x - a.x, dz = z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
@@ -537,7 +537,6 @@ export function frame(nowMs: number, draw = true) {
     if (a.anim.speed > 3 && Math.hypot(a.x - focus.x, a.z - focus.z) < 12 && !inWet(a)) dust.step(a.x, a.z, a.anim.vx, a.anim.vz);
   }
   if (now - workT > 0.36) { workT = now; for (const [id, m] of modes) if (isWork(m)) { const a = actors.get(id); if (a) sfx.work(m - MODE.GRAB, a.x, a.z); } }
-  if (now > chatT && actors.size) { chatT = now + 0.7 + Math.random() * 1.8; const l = [...actors.entries()].filter(([, a]) => Math.hypot(a.x - focus.x, a.z - focus.z) < 6 && !a.guard); if (l.length) { const [id, a] = l[Math.floor(Math.random() * l.length)]; sfx.mumble(a.x, a.z, id); } }
   play(ph === PHASE.ESCAPE ? 'chase' : s && (s.done >> ST.MUSIC) & 1 && (live || ph === PHASE.REVEAL) ? 'party' : s && s.ev === EV.DARK && !s.evWarn && live ? 'off' : ph === PHASE.LOBBY ? 'lobby' : 'shop'); chatter(ph !== PHASE.LOBBY && ph !== PHASE.FINAL && !!s);
 
   // labels, markers, HUD
