@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim, RULES } from '../src/shared/sim.ts';
 import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, free, inPit, inWet, lineClear, MANNEQUIN_DROP, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
-import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input } from '../src/shared/motion.ts';
+import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input, ITEM, ZIP } from '../src/shared/motion.ts';
 import { decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
 
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
@@ -43,7 +43,7 @@ test('every place people go is walkable and reachable', () => {
     for (const b of BOXES) assert.ok(!(s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1), `spot inside ${b.kind} ${s.x},${s.z}`);
     const end = findPath(16.5, 12, s.x, s.z).at(-1);
     assert.ok(end && Math.hypot(end.x - s.x, end.z - s.z) < 0.5, `no path to ${s.x},${s.z}`);
-    const e: Body = { x: s.x, z: s.z, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0 };
+    const e: Body = { x: s.x, z: s.z, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0 };
     stepBody(e, ZERO, false);
     assert.ok(Math.hypot(e.x - s.x, e.z - s.z) < 0.2, `spot too close to furniture ${s.x},${s.z}`);
   }
@@ -168,7 +168,7 @@ test('nobody out in time means the guard wins, and so does running down the cloc
 test('running on the wet floor ends on your backside, walking does not', () => {
   const S = STATIONS[ST.CRABS];
   for (const btn of [0, BTN_RUN]) {
-    const e: Body = { x: S.x, z: S.z + 1, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0 }; let wet = false, fell = false;
+    const e: Body = { x: S.x, z: S.z + 1, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0 }; let wet = false, fell = false;
     for (let i = 0; i < 40; i++) { stepBody(e, { ...ZERO, mz: i % 40 < 20 ? 127 : -127, btn }, false); wet ||= inWet(e); fell ||= e.mode === MODE.FALL; }
     assert.ok(wet); assert.equal(fell, btn === BTN_RUN);
   }
@@ -255,6 +255,42 @@ test('everyone can rename themselves in the waiting room, not during a round', (
   sim.message(a, { t: 'start' }); sim.message(b, { t: 'name', name: 'Khác' }); assert.equal(name(b), 'Tèo');
 });
 
+test('a peel floors the next one to step on it, guard included, but not whoever just dropped it', () => {
+  const { sim, guard, actors: [a] } = started(3); clear(sim, [guard.ent!]); sim.things = []; sim.restock = sim.restock.map(() => 1e9);
+  put(a.ent!, 11, 13, Math.PI); put(guard.ent!, 18, 13.2, -Math.PI / 2); a.ent!.item = ITEM.BANANA;
+  play(sim, 20, [[a, (i) => ({ act: i ? 0 : ACT.USE })]]); assert.equal(sim.peels.length, 1); assert.equal(a.ent!.item, 0);
+  const q = sim.peels[0]; assert.ok(Math.hypot(q.x - 11, q.z - 13.5) < 0.1);
+  play(sim, 15, [[a, { mz: 127 }]]); assert.notEqual(a.ent!.mode, MODE.FALL);
+  put(a.ent!, -20, 14); put(guard.ent!, 13, q.z, -Math.PI / 2); play(sim, 60, [[guard, { mx: -127, btn: BTN_RUN }]].slice(0, 1) as never);
+  assert.equal(sim.peels.length, 0); assert.equal(guard.stats.slips, 1);
+});
+
+test('picking up: only your own side\'s things, one at a time, and it is replaced later', () => {
+  const { sim, guard, actors: [a] } = started(3); clear(sim, [guard.ent!]);
+  sim.restock = sim.restock.map(() => 1e9); sim.errand = 1e9; sim.things = [{ id: 900, k: ITEM.SODA, x: 11, z: 13 }, { id: 901, k: ITEM.LAMP, x: 11.3, z: 13 }];
+  put(a.ent!, 11, 12.4); put(guard.ent!, 11.6, 13.6); const use = (i: number) => ({ act: i ? 0 : ACT.USE });
+  play(sim, 20, [[guard, use]]); assert.equal(guard.ent!.item, ITEM.LAMP); assert.equal(sim.things.length, 1);
+  play(sim, 20, [[a, use]]); assert.equal(a.ent!.item, ITEM.SODA); assert.equal(sim.things.length, 0); assert.ok(sim.restock[2] < 1e9 + 1);
+});
+
+test('soda beats the guard for three seconds, then hiccups; coffee makes the guard faster still', () => {
+  const run = (guard: boolean, zip: number, n: number) => { const e: Body = { x: -10, z: 14, vx: 0, vz: 0, yaw: 1.57, mode: 0, modeT: 0, load: 0, item: 0, zip }; let top = 0; for (let i = 0; i < n; i++) { stepBody(e, { mx: 127, mz: 0, btn: BTN_RUN, act: 0 }, guard); top = Math.hypot(e.vx, e.vz); } return top; };
+  assert.ok(run(false, ZIP.SODA, 60) > run(true, 0, 60)); assert.ok(run(false, ZIP.HIC, 60) < run(true, 0, 60)); assert.ok(run(true, ZIP.COFFEE, 60) > 6.5);
+});
+
+test('under a carton you creep, cannot work, and come out again', () => {
+  const { sim, actors: [a] } = started(3); clear(sim); put(a.ent!, 11, 13); a.ent!.item = ITEM.BOX;
+  play(sim, 30, [[a, (i) => ({ mx: 127, act: i ? 0 : ACT.USE, btn: BTN_WORK | BTN_RUN })]]); assert.equal(a.ent!.mode, MODE.BOX); assert.ok(Math.hypot(a.ent!.vx, a.ent!.vz) < 1.2);
+  play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.USE })]]); assert.equal(a.ent!.mode, MODE.FREE);
+});
+
+test('the lamp shows fresh stains nearby, and a shove passes the stain on', () => {
+  const { sim, guard, actors: [a, b], snaps } = started(3); clear(sim, [guard.ent!]); void snaps;
+  put(guard.ent!, 11, 12.4); put(a.ent!, 13, 12.4, 0); put(b.ent!, 13, 13.4); a.ent!.ink = RULES.ink; guard.ent!.item = ITEM.LAMP;
+  play(sim, 5, [[guard, (i) => ({ act: i ? 0 : ACT.USE })]]); assert.ok(a.ent!.lit); assert.ok(!b.ent!.lit);
+  play(sim, 12, [[a, (i) => ({ act: i ? 0 : ACT.PUSH })]]); assert.ok(b.ent!.lit); play(sim, RULES.lamp, []); assert.ok(!a.ent!.lit);
+});
+
 test('who guards first is drawn at random, and everyone gets one turn', () => {
   const first = new Map<number, number>();
   for (let seed = 1; seed <= 200; seed++) {
@@ -291,10 +327,16 @@ test('someone who drops out can come back to the same character', () => {
 
 test('snapshots survive the trip and bad packets are ignored', () => {
   const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, ask: 9, pass: 2, watched: true, ack: 70000,
-    self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x7f }] };
+    self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2, item: 5, zip: 240 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x1ff }] };
   const d = decodeSnap(encodeSnap(s)); assert.ok(Math.abs(d.progress - 0.2) < 0.003); assert.deepEqual({ ...d, progress: 0.2 }, s);
   assert.equal(decodeInputs(new ArrayBuffer(3)), null);
   assert.equal(decodeInputs(new Uint8Array([1, 0, 0, 0, 1, 200, 0]).buffer), null);
   const i = [{ mx: -127, mz: 5, btn: 3, act: 16 }];
   assert.deepEqual(decodeInputs(encodeInputs(9, i)), { firstSeq: 9, inputs: i });
+});
+
+test('everybody wears one of five colours, and players share theirs with shoppers', () => {
+  const { sim: s } = started(5, 5) as any;
+  const by = new Map<number, number>(); for (const e of (s as any).ents) if (!e.guard) by.set(e.look.shirt, (by.get(e.look.shirt) ?? 0) + 1);
+  assert.ok(by.size <= 5 && [...by.keys()].every((k) => k >= 0 && k < 5)); for (const n of by.values()) assert.ok(n >= 3, `only ${n} in one colour`);
 });

@@ -8,12 +8,15 @@ import { LENS, LENS_PARS, lens } from './light.ts';
 import { BODY, HAIR_MESH, type Raw } from './bodies.ts';
 import { BONES, BUILDS, rest } from './builds.ts';
 import { buildOf, Rig } from './rig.ts';
+import { HELD } from './items.ts';
 
 export const SKIN = ['#ffd3b0', '#f6bd92', '#e3a274', '#c98458', '#9c6240'];
 export const SHIRT = ['#ff6b5e', '#ffc93c', '#37c5b4', '#5a8dee', '#ff9ec4', '#8ed16f', '#a07be0', '#ff9a4d', '#f5f1e6', '#4d6a8f'];
 export const PANTS = ['#3f5573', '#7b5b48', '#57606e', '#c9a97c', '#38746f'];
 export const HAIR = ['#33241f', '#5e3a26', '#8c5a34', '#1f2230', '#a9a39c'];
 const SHOE = ['#fbf7ee', '#e8483f', '#33445e', '#ffc93c', '#8a5a3c'];
+/** The only five colours shoppers wear: one each, top to bottom. Blue belongs to the guard. */
+export const OUTFIT = ['#ef4a3f', '#ffc52e', '#35b45d', '#9a62e0', '#f7f2e6'];
 const GUARD_SHIRT = '#3f78c9', GUARD_PANTS = '#263a5c';
 const MAX = 64;
 
@@ -132,7 +135,7 @@ class Part {
   flush() { this.mesh.count = this.n; this.mesh.visible = this.n > 0; this.mesh.instanceMatrix.needsUpdate = true; if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true; this.n = 0; }
 }
 
-export interface Actor { x: number; z: number; yaw: number; look: Look; guard: boolean; anim: Animator; paper?: boolean; y?: number; rig?: Rig }
+export interface Actor { lit?: boolean; x: number; z: number; yaw: number; look: Look; guard: boolean; anim: Animator; paper?: boolean; y?: number; rig?: Rig }
 
 export class Crowd {
   parts: Record<string, Part> = {};
@@ -162,6 +165,7 @@ export class Crowd {
     // clothes on top
     add('scarf', merge([new THREE.TorusGeometry(0.125, 0.05, 8, 18).rotateX(Math.PI / 2).translate(0, 0.42, 0), sph(0.05, 0.07, 0.31, 0.19, 0.9, 2.1, 0.5)]), cloth, 1, false);
     add('skirt', lathe([[0.17, 0.08], [0.25, 0.02], [0.3, -0.08], [0.345, -0.19], [0.33, -0.2]]).scale(1, 1, 0.92), new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide }));
+    add('shine2', sph(1), gloss, 2);
     add('belly', sph(0.21, 0, 0, 0, 1.05, 0.95, 1, 18, 14), cloth);
     // things in hands
     add('chicken', merge([sph(0.13, 0, 0, 0, 1.15, 0.85, 1.25, 14, 10), sph(0.055, 0.1, 0.02, 0.12, 0.9, 0.9, 1.5), sph(0.055, -0.1, 0.02, 0.12, 0.9, 0.9, 1.5), sph(0.026, 0.1, 0.035, 0.21), sph(0.026, -0.1, 0.035, 0.21), sph(0.05, 0.14, 0.01, -0.02, 0.6, 0.7, 1.4), sph(0.05, -0.14, 0.01, -0.02, 0.6, 0.7, 1.4)]), new THREE.MeshStandardMaterial({ roughness: 0.32 }));
@@ -176,6 +180,8 @@ export class Crowd {
     const bl = document.createElement('canvas'); bl.width = bl.height = 64;
     { const g = bl.getContext('2d')!, q = g.createRadialGradient(32, 32, 2, 32, 32, 31); q.addColorStop(0, 'rgba(255,255,255,.62)'); q.addColorStop(0.5, 'rgba(255,255,255,.3)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); }
     this.parts.blob = new Part(scene, new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bl), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), 1, false);
+    const tinted = soft(0.45); tinted.vertexColors = true; for (const k in HELD) add(k, HELD[k](), tinted);
+    add('glow', sph(0.125), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false }), 2, false); add('shine', sph(0.062), new THREE.MeshBasicMaterial(), 2, false);
     this.hair = HAIR_MESH.map((g) => new Part(scene, unpack(g), soft(0.6))); this.bodies = new Bodies(scene);
   }
 
@@ -187,10 +193,19 @@ export class Crowd {
 
   draw(ac: Actor) {
     if (!ac.rig) { ac.rig = new Rig(); ac.rig.update(ac, 0); }
+    const bx = ac.anim.box;
+    if (bx > 0) { // drops over the head, squashes a little on landing, rocks along when it creeps
+      const k = Math.min(1, bx * 1.25), hop = (1 - k) * (1 - k), land = Math.sin(Math.PI * Math.max(0, bx - 0.8) * 5) * 0.07, w = 2 * Math.PI * ac.anim.phase, go = Math.min(1, ac.anim.speed / 0.6) * (bx >= 1 ? 1 : 0);
+      _m.compose(_p.set(ac.x, 1.7 * hop + 0.05 * go * (1 + Math.sin(2 * w)), ac.z), _q2.setFromEuler(_e.set(0, ac.yaw + 0.5 * hop, 0.05 * Math.sin(w) * go, 'YXZ')), _s.set(1 + land, 1 - land, 1 + land).multiplyScalar(Math.min(1, 0.15 + k * 1.1))); _e.order = 'XYZ'; this.parts.carton.add(_m, '#ffffff');
+      if (bx > 0.78) {
+        for (const s of [1, -1]) if (go > 0.05) { const u = Math.sin(w + (s > 0 ? 0 : Math.PI)), f = 0.16 * u * go, c = Math.cos(ac.yaw), n = Math.sin(ac.yaw); this.parts.shine2.add(_m.compose(_p.set(ac.x + c * s * 0.14 + n * f, 0.05 + 0.03 * Math.max(0, Math.cos(w + (s > 0 ? 0 : Math.PI))) * go, ac.z - n * s * 0.14 + c * f), _q2.setFromEuler(_e.set(0, ac.yaw, 0)), _s.set(0.075, 0.05, 0.13)), SHOE[2]); }
+        return;
+      }
+    }
     const rig = ac.rig, o = ac.anim.pose, L = ac.look, g = ac.guard, kind = buildOf(ac), b = BUILDS[kind], cy = b.hip + 0.05, hy = rest(b).head[1] - cy;
-    const skin = SKIN[L.skin], shirt = g ? GUARD_SHIRT : SHIRT[L.shirt], pants = g ? GUARD_PANTS : PANTS[L.pants], hair = HAIR[L.hairColor], pat = L.pattern ?? 0, second = g ? '#1d2c4a' : SHIRT[(L.shirt + 1 + pat * 2) % 10];
+    const skin = SKIN[L.skin], shirt = g ? GUARD_SHIRT : OUTFIT[L.shirt % 5], pants = g ? GUARD_PANTS : shirt, hair = HAIR[L.hairColor], pat = L.pattern ?? 0, second = g ? '#1d2c4a' : shirt;
     const skirt = !g && L.skirt, shorts = !g && !skirt && (L.pants + L.shirt) % 3 === 0, long = !g && (L.shirt * 3 + pat + L.hair) % 4 === 0, seg = 0.2 * b.arm;
-    this.bodies.add(kind, rig.bones, [skin, shirt, second, pants, g ? '#1a1c26' : SHOE[(L.shirt + L.hair) % 5]], [pat, long ? seg * 1.78 : seg * 0.98, skirt ? b.hip - 0.03 : shorts ? 0.09 + (b.hip - 0.15) * 0.42 : 0.115, g ? 1 : 0], [b.hip, cy, b.ty, b.tx]);
+    this.bodies.add(kind, rig.bones, [skin, shirt, second, pants, g ? '#1a1c26' : SHOE[2]], [pat, long ? seg * 1.78 : seg * 0.98, skirt ? b.hip - 0.03 : shorts ? 0.09 + (b.hip - 0.15) * 0.42 : 0.115, g ? 1 : 0], [b.hip, cy, b.ty, b.tx]);
     const H = this.H.copy(rig.head).scale(_s.setScalar(b.head)), T = this.T.copy(rig.chest).scale(_s.set(b.tx, b.ty, b.tz)), hands = this.K.copy(rig.chest).scale(_s.set(1, b.ty, 0.8 + 0.2 * b.arm)), rawT = rig.chest, sway = ac.anim;
     const low = rig.low.y; if (!(ac.y ?? 0)) { const lie = Math.max(0, Math.min(1, (b.hip - low) / 0.2)) * rig.limp; _m.compose(_p.set(rig.low.x, 0.012, rig.low.z), _q2.setFromEuler(_e.set(0, ac.yaw, 0, 'YXZ')), _s.set((0.95 + lie * 0.5) * (0.6 + 0.4 * b.tx), 1, (0.95 + lie * 0.5) * (0.6 + 0.4 * b.tx))); this.parts.blob.add(_m, '#4a2c1e'); } _e.order = 'XYZ';
     if (skirt) { _m.copy(rig.hips).multiply(this.K2.compose(_p.set(0, 0.0, 0), _q.setFromEuler(_e.set(-sway.lean * 1.2 - sway.flowZ * 0.5, 0, sway.flowX * 0.5)), _s.set(b.tx * 1.02, 1 + (b.hip - 0.42) * 0.8, b.tz * 1.06 + b.belly * 0.5))); this.parts.skirt.add(_m, pants); }
@@ -198,8 +213,10 @@ export class Crowd {
     const be = ac.anim.belly; if (be > 0.03) this.at('belly', T, 0, 0.1, 0.13 + b.belly * 0.4, shirt, 0, 0, 0, 0.6 + 0.4 * be, 0.6 + 0.4 * be, Math.min(1.25, be));
     if (ac.paper) this.at('paper', T, 0.01, 0.24, -0.232, '#ffffff', 0.18 + 0.05 * Math.sin(ac.anim.t * 6), Math.PI, 0.07);
     const tk = o[P.tool], deep = b.tz > 1 ? (b.tz - 1) * 0.3 + b.belly * 0.2 : 0;
-    if (tk > 0.03 && ac.anim.tool && rig.limp < 0.5) this.at(ac.anim.tool === 'paper' ? 'paper' : ac.anim.tool, hands, o[P.toolX], o[P.toolY], o[P.toolZ] + deep * 0.5, ({ chicken: '#c96f28', crab: '#ff5f3c', gun: '#ffc93c', sausage: '#cf4a3a', paper: '#ffffff' } as Record<string, string>)[ac.anim.tool], 0, 0, 0, tk, tk, tk);
-    if (g) this.at('badge', T, 0.1, 0.25, 0.165, '#ffd447', -0.3); else if (L.extra === 2) this.at('bag', T, 0, 0, 0.03, SHIRT[(L.shirt + 3) % 10], -sway.lean * 0.8 - sway.flowZ * 0.25, 0, sway.flowX * 0.25);
+    if (tk > 0.03 && ac.anim.tool && rig.limp < 0.5) this.at(g && ac.anim.tool === 'can' ? 'cup' : ac.anim.tool, hands, o[P.toolX], o[P.toolY], o[P.toolZ] + deep * 0.5, ({ chicken: '#c96f28', crab: '#ff5f3c', gun: '#ffc93c', sausage: '#cf4a3a' } as Record<string, string>)[ac.anim.tool] ?? '#ffffff', 0, 0, 0, tk, tk, tk);
+    if (ac.lit) for (const h of rig.hand) for (const [k, c] of [['shine', '#d6fffb'], ['glow', '#12e6e0']] as const) this.parts[k].add(_m.makeTranslation(h.elements[12], h.elements[13], h.elements[14]), c);
+    if (ac.anim.lamp > 0.05 && rig.limp < 0.5) this.at('lamp', hands, o[P.hRx], o[P.hRy] + 0.04, o[P.hRz] + 0.1, '#ffffff', 0, 0, 0, ac.anim.lamp, ac.anim.lamp, ac.anim.lamp);
+    if (g) this.at('badge', T, 0.1, 0.25, 0.165, '#ffd447', -0.3); else if (L.extra === 2) this.at('bag', T, 0, 0, 0.03, shirt, -sway.lean * 0.8 - sway.flowZ * 0.25, 0, sway.flowX * 0.25);
     if (o[P.handR] > 0.05) this.at('sausage', rawT, o[P.hRx], o[P.hRy] * b.ty + 0.1 * o[P.handR], o[P.hRz] + 0.01, skin, -1.2, 0, 0, 0.75, 0.75, 0.8 * o[P.handR]);
     if (o[P.phone] > 0.05) this.at('phone', rawT, o[P.hRx] + 0.02, o[P.hRy] * b.ty + 0.05, o[P.hRz] + 0.045, '#22283a', -0.7, 0, 0, o[P.phone], o[P.phone], o[P.phone]);
     const eye = Math.max(0.06, o[P.eye]), gx = o[P.gazeX] * 0.022, gy = o[P.gazeY] * 0.02;

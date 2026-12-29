@@ -276,6 +276,25 @@ const take: Clip = (o, c) => {
   const t = c.tm, r = smooth(t / 0.18), hug = smooth((t - 0.42) / 0.2), y = mix(0.3, 0.12, hug), z = mix(0.2, 0.52, r) - 0.26 * hug;
   hands(o, 0.14, y, z, -0.14, y, z); tool(o, smooth((t - 0.3) / 0.05) * (1 - smooth((t - 0.6) / 0.12)), 0, y + 0.05, z + 0.05); o[P.lean] = 0.2 * r * (1 - hug) - 0.12 * hug; o[P.squash] = 1 - 0.1 * sin(PI * span(t, 0.32, 0.55)); o[P.eye] = 1.2; o[P.browY] = 0.8; o[P.mouth] = 0.35 * (1 - hug); o[P.headP] = 0.15 * hug;
 };
+/** Down you go, hands on your head, before the carton lands. */
+const boxed: Clip = (o, c) => { loco(o, c); const k = smooth(c.tm / 0.14); o[P.squash] = mix(o[P.squash], 0.6, k); o[P.lean] = mix(o[P.lean], 0.18, k); hands(o, mix(0.33, 0.13, k), mix(0.04, 0.72, k), mix(0.05, 0.1, k), mix(-0.33, -0.13, k), mix(0.04, 0.72, k), mix(0.05, 0.1, k)); o[P.headP] = 0.2 * k; o[P.browY] = 0.8 * k; };
+const drink: Clip = (o, c) => {
+  const t = c.tm, up = keys(t, [[0, 0], [0.17, 1], [0.52, 1], [0.7, 0]]), gulp = abs(sin(t * 19)) * up;
+  o[P.hRx] = mix(-0.33, -0.05, up); o[P.hRy] = mix(0.12, 0.52, up); o[P.hRz] = mix(0.2, 0.36, up); o[P.hLx] = mix(0.33, 0.28, up); o[P.hLy] = 0.06; o[P.hLz] = -0.04 * up;
+  tool(o, smooth(t / 0.08) * (1 - smooth((t - 0.6) / 0.1)), o[P.hRx] + 0.01, o[P.hRy] + 0.06, o[P.hRz] + 0.05);
+  o[P.headP] = -0.42 * up + 0.05 * gulp; o[P.lean] = -0.16 * up; o[P.squash] = 1 + 0.05 * up - 0.03 * gulp; o[P.eye] = 1 - 0.75 * up; o[P.cheek] = 0.5 * gulp; o[P.mouth] = 0.3 * up; o[P.browY] = 0.6 * up;
+};
+const pickUp: Clip = (o, c) => {
+  const k = keys(c.tm, [[0, 0], [0.14, 1], [0.24, 1], [0.43, 0]]), have = smooth((c.tm - 0.16) / 0.05) * (1 - smooth((c.tm - 0.34) / 0.08));
+  hands(o, mix(0.3, 0.12, k), mix(0.06, 0.02, k), mix(0.06, 0.46, k), mix(-0.3, -0.12, k), mix(0.06, 0.02, k), mix(0.06, 0.46, k)); void have;
+  o[P.lean] = 0.62 * k; o[P.squash] = 1 - 0.18 * k; o[P.headP] = -0.2 * k; o[P.fLz] = 0.02 + 0.14 * k; o[P.fRz] = 0.02 - 0.14 * k; o[P.fRp] = 0.45 * k; o[P.browY] = 0.7; o[P.mouth] = 0.25 * k;
+};
+const lay: Clip = (o, c) => {
+  const k = keys(c.tm, [[0, 0], [0.12, 0.5], [0.26, 1], [0.53, 0]]), peek = smooth(c.tm / 0.1) * (1 - smooth((c.tm - 0.36) / 0.16));
+  o[P.hRx] = mix(-0.33, -0.22, k); o[P.hRy] = mix(0.12, -0.02, k); o[P.hRz] = mix(0.12, -0.36, k); o[P.hLx] = 0.26; o[P.hLy] = 0.1 + 0.1 * k; o[P.hLz] = 0.2 * k; // slyly, behind the back
+  tool(o, smooth(c.tm / 0.06) * (1 - smooth((c.tm - 0.25) / 0.05)) * 0.8, o[P.hRx], o[P.hRy] - 0.08, o[P.hRz]);
+  o[P.twist] = -0.35 * k; o[P.headY] = 0.55 * peek; o[P.gazeX] = peek; o[P.browY] = 0.7; o[P.mouth] = 0.25; o[P.lean] = 0.1 * k; o[P.squash] = 1 - 0.05 * k;
+};
 const watch: Clip = (o, c) => {
   hands(o, 0.24, 0.12, 0.42, -0.2, 0.14 + 0.02 * max(0, sin(c.tm * 8)), 0.44); o[P.lean] = 0.3; o[P.headP] = -0.1; o[P.headY] = 0.35 * Math.tanh(sin(c.tm * 0.9) * 3); o[P.gazeX] = 0.6 * sin(c.tm * 2.1); o[P.browT] = -0.4; o[P.eye] = 0.75; o[P.fRz] = -0.12;
 };
@@ -285,11 +304,11 @@ const CLIPS: Record<number, Clip> = {
   [MODE.FALL]: fall, [MODE.PUSH]: push, [MODE.WHISTLE]: whistle, [MODE.SCOLDED]: scolded, [MODE.CAUGHT]: caught, [MODE.ANGRY]: angry, [MODE.DANCE]: dance,
   [MODE.ASK]: ask, [MODE.ASKED]: asked, [MODE.WAVE]: waveC, [MODE.BOW]: bow, [MODE.THUMB]: thumb, [MODE.SHRUG]: shrug, [MODE.FLUB]: flub,
   [MODE.STEP1]: step1, [MODE.STEP2]: step2, [MODE.STEP3]: step3, [MODE.STEP4]: step4, [MODE.STATUE]: statue, [MODE.PHOTO]: photo, [MODE.GIVE]: give, [MODE.TAKE]: take, [MODE.WATCH]: watch,
-  [MODE.GRAB]: grab, [MODE.CRABS]: crabs, [MODE.TAGS]: tags, [MODE.EAT]: eat, [MODE.LIFT]: lift, [MODE.DIAL]: dial, [MODE.PULL]: pull, [MODE.STICK]: stick, [MODE.STASH]: stash, [MODE.DOOR]: doorClip,
+  [MODE.GRAB]: grab, [MODE.CRABS]: crabs, [MODE.TAGS]: tags, [MODE.EAT]: eat, [MODE.LIFT]: lift, [MODE.DIAL]: dial, [MODE.PULL]: pull, [MODE.STICK]: stick, [MODE.STASH]: stash, [MODE.DOOR]: doorClip, [MODE.BOX]: boxed, [MODE.DRINK]: drink, [MODE.PICK]: pickUp, [MODE.LAY]: lay,
 };
-const N_CLIPS = 40;
+const N_CLIPS = 45;
 /** What is in the hands during a clip. */
-export const TOOL: Record<number, string> = { [MODE.GRAB]: 'chicken', [MODE.STASH]: 'chicken', [MODE.GIVE]: 'chicken', [MODE.TAKE]: 'chicken', [MODE.CRABS]: 'crab', [MODE.TAGS]: 'gun', [MODE.EAT]: 'sausage', [MODE.STICK]: 'paper' };
+export const TOOL: Record<number, string> = { [MODE.GRAB]: 'chicken', [MODE.STASH]: 'chicken', [MODE.GIVE]: 'chicken', [MODE.TAKE]: 'chicken', [MODE.CRABS]: 'crab', [MODE.TAGS]: 'gun', [MODE.EAT]: 'sausage', [MODE.STICK]: 'paper', [MODE.DRINK]: 'can', [MODE.LAY]: 'peel' };
 /** Seconds for a new action to take over. Hits are quick, attitudes are lazy. */
 const FADE: Record<number, number> = { [MODE.FALL]: 0.1, [MODE.PUSH]: 0.035, [MODE.WHISTLE]: 0.035, [MODE.CAUGHT]: 0.03, [MODE.STATUE]: 0.045, [MODE.ASKED]: 0.05, [MODE.GIVE]: 0.05, [MODE.TAKE]: 0.05 };
 const tmp = new Float32Array(PN);
@@ -311,10 +330,11 @@ export class Animator {
   lean = 0; leanV = 0; sway = 0; swayV = 0; headLag = 0; headLagV = 0; /** Hair, skirts and hats: how far they trail, sideways and forwards. */ flowX = 0; flowXV = 0; flowZ = 0; flowZV = 0; sq = 0; sqV = 0; yawPrev = 0;
   /** Springy belly with a chicken in it (0-1), and how much a mannequin is being carried. */
   belly = 0; bellyV = 0; haul = 0; pit = 0; cheeks = 0; tool = ''; haulX = 0; haulZ = 1;
+  /** 0-1: carton on its way down over the head; lamp held up. hicT: seconds since the last hiccup. */ box = 0; lamp = 0; hicT = 9;
   constructor(seed: number) { this.seed = seed; this.phase = seed % 1; this.w[0] = 1; }
 
   /** dx, dz: how far the character moved on screen this frame. */
-  update(dt: number, mode: number, dx: number, dz: number, yaw: number, extra: { belly?: boolean; haul?: boolean; pit?: boolean; cheeks?: number } = {}): Pose {
+  update(dt: number, mode: number, dx: number, dz: number, yaw: number, extra: { belly?: boolean; haul?: boolean; pit?: boolean; cheeks?: number; lamp?: boolean } = {}): Pose {
     dt = min(dt, 0.1);
     if (dt <= 0) return this.pose;
     this.t += dt;
@@ -361,6 +381,10 @@ export class Animator {
     if (this.pit > 0.01) { // wading: arms up, slow roll
       const h = this.pit * free * 0.8; o[P.hLy] = mix(o[P.hLy], 0.5 + 0.06 * sin(wd), h); o[P.hRy] = mix(o[P.hRy], 0.5 - 0.06 * sin(wd), h); o[P.hLx] = mix(o[P.hLx], 0.42, h); o[P.hRx] = mix(o[P.hRx], -0.42, h); o[P.sway] += 0.1 * sin(wd) * h * go; o[P.twist] += 0.15 * cos(wd) * h * go;
     }
+    this.box = mode === MODE.BOX ? min(1, this.box + dt / 0.36) : max(0, this.box - dt / 0.3);
+    this.lamp += ((extra.lamp ? 1 : 0) - this.lamp) * ease;
+    if (this.lamp > 0.01) { const h = this.lamp * free; o[P.hRx] = mix(o[P.hRx], -0.2, h); o[P.hRy] = mix(o[P.hRy], 0.4 + 0.015 * sin(2 * wd) * go, h); o[P.hRz] = mix(o[P.hRz], 0.44, h); }
+    if ((this.hicT += dt) < 0.34) { const h = sin(PI * this.hicT / 0.34) ** 2; o[P.rootY] += 0.08 * h; o[P.squash] += 0.09 * h; o[P.headP] -= 0.28 * h; o[P.mouth] = max(o[P.mouth], 0.8 * h); o[P.eye] += 0.3 * h; o[P.browY] += 0.6 * h; o[P.hLx] += 0.06 * h; o[P.hRx] -= 0.06 * h; }
     o[P.cheek] = max(o[P.cheek], this.cheeks * (1 + 0.08 * sin(this.t * 12)));
     // Loose parts: the body tips against acceleration and the head trails behind.
     const c = cos(yaw), s = sin(yaw), ax = (this.vx - ox) / dt, az = (this.vz - oz) / dt;

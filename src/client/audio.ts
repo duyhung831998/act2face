@@ -52,6 +52,11 @@ export const sfx = {
   /** Tins and jars hitting the tiles. */
   clack(x: number, z: number) { const o = at(x, z); tone(o, 700 + Math.random() * 900, 420, 0, 0.05, 0.12, 'triangle'); noise(o, 0, 0.05, 0.16, 1800 + Math.random() * 1500); },
   slip(x: number, z: number) { const o = at(x, z); tone(o, 500, 1700, 0, 0.24, 0.3, 'triangle'); this.thud(x, z, 0.3); babble(o, 380, 3, 0.8, 0.05, true); },
+  pick(x: number, z: number) { const o = at(x, z, 14); tone(o, 520, 880, 0, 0.09, 0.4, 'triangle'); tone(o, 880, 1320, 0.08, 0.13, 0.35, 'triangle'); },
+  sip(x: number, z: number) { const o = at(x, z, 13); noise(o, 0, 0.05, 0.7, 4200, 1.5); for (let i = 0; i < 3; i++) tone(o, 210 + i * 25, 120, 0.2 + i * 0.13, 0.09, 0.5); },
+  hic(x: number, z: number, p = 380) { const o = at(x, z, 16); tone(o, p, p * 2.1, 0, 0.09, 0.75, 'sawtooth', 0.005); tone(o, p * 1.6, p * 0.8, 0.1, 0.05, 0.3, 'triangle'); },
+  box(x: number, z: number, on: boolean) { const o = at(x, z, 14); noise(o, on ? 0.22 : 0, 0.13, 0.9, 210, 0.8, 'lowpass'); tone(o, 150, 80, on ? 0.22 : 0, 0.1, 0.6); noise(o, on ? 0.02 : 0.05, 0.16, 0.25, 1900, 0.8); },
+  lamp(x: number, z: number) { const o = at(x, z, 22); noise(o, 0, 0.03, 0.8, 2600, 2); tone(o, 180, 540, 0.03, 0.5, 0.25, 'sawtooth'); tone(o, 542, 536, 0.3, 0.7, 0.12); },
   done() { const o = here(); [523, 659, 784, 1047].forEach((f, i) => tone(o, f, f, i * 0.08, 0.24, 0.35, 'triangle')); },
   mission() { const o = here(); [659, 784, 988, 1319, 1568].forEach((f, i) => tone(o, f, f, i * 0.07, 0.3, 0.3, 'square')); },
   caught() { const o = here(); [392, 370, 349, 262].forEach((f, i) => tone(o, f, f * 0.97, i * 0.17, i === 3 ? 0.6 : 0.18, 0.4, 'sawtooth')); },

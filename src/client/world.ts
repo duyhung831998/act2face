@@ -205,7 +205,7 @@ export function drawMap(g: CanvasRenderingContext2D, w: number, h: number) {
   const sx = w / (HALF_W * 2), sz = h / (HALF_D * 2), X = (x: number) => (x + HALF_W) * sx, Z = (z: number) => (z + HALF_D) * sz;
   g.fillStyle = '#fbf0dc'; g.fillRect(0, 0, w, h);
   for (const q of ZONES) { g.fillStyle = q.floor; g.fillRect(X(q.x0), Z(q.z0), (q.x1 - q.x0) * sx, (q.z1 - q.z0) * sz); }
-  for (const b of BOXES) { g.fillStyle = SOLID[b.kind] ?? 'rgba(90,62,44,.5)'; g.fillRect(X(b.x0), Z(b.z0), (b.x1 - b.x0) * sx, (b.z1 - b.z0) * sz); }
+  for (const b of BOXES) if (b.kind !== 'carton') { g.fillStyle = SOLID[b.kind] ?? 'rgba(90,62,44,.5)'; g.fillRect(X(b.x0), Z(b.z0), (b.x1 - b.x0) * sx, (b.z1 - b.z0) * sz); }
   g.fillStyle = '#3aa657'; g.fillRect(X(EXIT.x0), h - 6, (EXIT.x1 - EXIT.x0) * sx, 6);
   g.fillStyle = '#5c6b80'; for (const d of DOORS) g.fillRect(d.x < 0 ? 0 : w - 5, Z(d.z) - 7, 5, 14);
 }

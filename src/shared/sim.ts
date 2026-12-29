@@ -1,9 +1,9 @@
 // The whole game rule set. Runs inside the Cloudflare room, and also inside the
 // browser for practice mode. No timers and no I/O in here: call tick() at 30 Hz.
-import { CHICKEN_DROP, collide, DESK, DOORS, EXIT, FITTING, GUARD_SPAWN, lineClear, MANNEQUIN_DROP, MANNEQUIN_HOME, QUEUE, RADIUS, SALES, SPOTS, ST, STATIONS, STATION_RANGE, type Spot } from './map.ts';
-import { ACT, BTN_RUN, BTN_WORK, DT, IDLE_INPUT, isFrozen, isWork, MODE, RUN, setMode, stepBody, WALK, wrap, type Body, type Input } from './motion.ts';
+import { CHICKEN_DROP, collide, DESK, DOORS, EXIT, FITTING, free, GUARD_SPAWN, inPit, inWet, lineClear, MANNEQUIN_DROP, MANNEQUIN_HOME, QUEUE, RADIUS, SALES, SPOTS, ST, STATIONS, STATION_RANGE, type Spot } from './map.ts';
+import { ACT, BTN_RUN, BTN_WORK, DT, forGuard, IDLE_INPUT, isFast, isFrozen, isWork, ITEM, MODE, RUN, setMode, stepBody, WALK, wrap, ZIP, type Body, type Input } from './motion.ts';
 import { aim, Brain, pick, pose, shopper, type Rng } from './brain.ts';
-import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg } from './protocol.ts';
+import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg, type Thing } from './protocol.ts';
 
 export const RULES = {
   crowd: 46, maxPlayers: 5, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
@@ -11,7 +11,12 @@ export const RULES = {
   whistles: (actors: number) => actors + 2,
   whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 10, askTime: 1.7, npcFlub: 0.12, doorCool: 20, dressCool: 30,
   firstEvent: 30, eventGap: 38,
+  pickRange: 1.15, lampRange: 7, lamp: 240, ink: 450, peelLife: 45 * 30, peels: 8,
 };
+/** What lies about in the shop: how many at once, and seconds until a taken one is replaced. */
+const STOCK: { k: number; n: number; again: number; first: number }[] = [
+  { k: ITEM.BANANA, n: 3, again: 14, first: 0 }, { k: ITEM.BOX, n: 2, again: 16, first: 0 }, { k: ITEM.SODA, n: 2, again: 16, first: 0 }, { k: ITEM.COFFEE, n: 1, again: 28, first: 8 }, { k: ITEM.LAMP, n: 1, again: 50, first: 35 },
+];
 /** Which animation goes with which piece of mischief. */
 const WORK_MODE = [MODE.GRAB, MODE.CRABS, MODE.TAGS, MODE.EAT, MODE.LIFT, MODE.DIAL, MODE.PULL, MODE.STICK];
 
@@ -19,6 +24,7 @@ interface Prompt { key: number; t: number; len: number; kind: 'ask' | 'dance' | 
 interface Ent extends Body {
   id: number; look: Look; guard: boolean; pid: number; brain: Brain; sx: number; sz: number; tx: number; tz: number;
   chicken: boolean; cheeks: number; prompt: Prompt | null; sticker: boolean; star: boolean; goneT: number; dress: boolean;
+  /** ticks of stain left on the hands, ticks of lamp left, and whether a lamp shows the stain right now */ ink: number; lamp: number; lit: boolean;
 }
 interface Player {
   pid: number; token: string; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; late: boolean; guard: boolean;
@@ -27,12 +33,12 @@ interface Player {
   secret: Secret | null; stats: Stats; heat: number;
 }
 interface Secret { kind: number; text: string; other: number; n: number; done: boolean }
-interface Stats { tasks: number; pushes: number; flubs: number; near: number; wrong: number; asked: number; ran: number }
+interface Stats { tasks: number; pushes: number; flubs: number; near: number; wrong: number; asked: number; ran: number; slips: number }
 export interface Out { json(pid: number, m: ServerMsg): void; bin(pid: number, b: ArrayBuffer): void }
 
 const BOT_NAMES = ['Máy Tèo', 'Máy Tí', 'Máy Sửu', 'Máy Dần', 'Máy Mão'];
 const PRIME = 4, MAX_QUEUE = 14;
-const newStats = (): Stats => ({ tasks: 0, pushes: 0, flubs: 0, near: 0, wrong: 0, asked: 0, ran: 0 });
+const newStats = (): Stats => ({ tasks: 0, pushes: 0, flubs: 0, near: 0, wrong: 0, asked: 0, ran: 0, slips: 0 });
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export class Sim {
@@ -55,6 +61,7 @@ export class Sim {
   mannequin: MannequinState = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME };
   pending: { target: Ent; t: number } | null = null;
   alarms: { station: number; at: number; x: number; z: number }[] = [];
+  things: Thing[] = []; peels: (Thing & { by: number; until: number })[] = []; restock: number[] = []; nextThing = 1; errand = 0;
   event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null as Ent | null, serial: 0 };
   nextEvent = 0;
   bag: number[] = [];
@@ -148,12 +155,13 @@ export class Sim {
   }
 
   // ---- rounds ----
-  private newLook(): Look {
+  /** One colour from collar to ankle, five colours in the whole shop, so "the one in green" means something. */
+  private newLook(shirt = Math.floor(this.rng() * 5)): Look {
     const r = this.rng, n = (k: number) => Math.floor(r() * k), hair = n(6);
-    return { skin: n(5), shirt: n(10), pants: n(5), hair, hairColor: n(5), extra: n(5), size: n(4), pattern: n(5), skirt: (hair === 1 || hair === 4) && r() < 0.7, basket: r() < 0.35 };
+    return { skin: n(5), shirt, pants: n(5), hair, hairColor: n(5), extra: n(5), size: n(4), pattern: 0, skirt: (hair === 1 || hair === 4) && r() < 0.7, basket: r() < 0.35 };
   }
   private spawn(at: { x: number; z: number; yaw: number }, look: Look, guard = false, pid = 0): Ent {
-    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
+    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0, ink: 0, lamp: 0, lit: false, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
       chicken: false, cheeks: 0, prompt: null, sticker: false, star: false, goneT: 0, dress: false, brain: new Brain(Math.floor(this.rng() * 150)) };
     this.ents.push(e);
     return e;
@@ -163,6 +171,7 @@ export class Sim {
     this.mannequin = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME }; this.askCool = 0; this.calm = 5;
     this.event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null, serial: this.event.serial + 1 };
     this.options = []; this.chosen = -1; this.nextEvent = RULES.firstEvent;
+    this.things = []; this.peels = []; this.restock = STOCK.map((s) => this.tickNo + (RULES.prep + s.first) * 30); this.errand = this.tickNo + (RULES.prep + 6) * 30;
   }
   private toLobby() {
     this.phase = PHASE.LOBBY; this.nextId = 1; this.resetWorld();
@@ -185,7 +194,7 @@ export class Sim {
     const actors = this.players.filter((p) => p.pid !== guardPid);
     this.quota = RULES.quota(actors.length); this.whistles = RULES.whistles(actors.length);
     // A dozen or so outfits shared by everyone, so a shirt never identifies anybody.
-    const looks = Array.from({ length: 14 }, () => this.newLook());
+    const looks = Array.from({ length: 15 }, (_, i) => this.newLook(i % 5));
     const total = RULES.crowd + this.players.length;
     const ids = Array.from({ length: total }, (_, i) => i + 1).sort(() => this.rng() - 0.5);
     const spots = SPOTS.map((_, i) => i).sort(() => this.rng() - 0.5);
@@ -237,6 +246,7 @@ export class Sim {
     if (g && g.stats.wrong) out.push({ name: g.name, title: 'Bắt oan nhiều nhất', detail: `${g.stats.wrong} vị khách vô tội` });
     best((s) => s.flubs, 1, 'Diễn viên gỗ', (n) => `diễn hỏng ${n} lần`);
     best((s) => s.near, 8, 'Mặt dày nhất', (n) => `${Math.round(n)} giây ngay sát bảo vệ`);
+    best((s) => s.slips, 2, 'Nghiện vỏ chuối', (n) => `trượt ngã ${n} lần`);
     best((s) => s.pushes, 2, 'Đô vật siêu thị', (n) => `xô ngã ${n} người`);
     best((s) => s.tasks, 2, 'Trùm phá phách', (n) => `${n} việc xấu`);
     best((s) => s.ran, 12, 'Vội đi đâu thế', (n) => `chạy ${Math.round(n)} giây`);
@@ -265,7 +275,7 @@ export class Sim {
       for (; n > 0; n--) this.stepEnt(e, this.nextInput(e, p), p);
     }
     this.separate();
-    if (this.live) { this.haul(); this.exits(); }
+    if (this.live) { this.haul(); this.exits(); this.runThings(); }
     if (this.pending && --this.pending.t <= 0) this.resolveWhistle();
     if (this.tickNo % 2 === 0) for (const p of this.players) if (p.online) this.out.bin(p.pid, this.snapshot(p));
   }
@@ -307,8 +317,8 @@ export class Sim {
   }
   private nextInput(e: Ent, p?: Player): Input {
     if (this.phase === PHASE.REVEAL && (!p || p.caught || e.guard)) return IDLE_INPUT;
-    if (!p) return this.npc(e);
-    if (!p.online) return this.bot(p, e);
+    if (!p) return this.hurry(e, this.fiddle(e) ?? this.npc(e));
+    if (!p.online) return this.hurry(e, (p.guard ? null : this.fiddle(e, p)) ?? this.bot(p, e));
     if (!p.primed) return IDLE_INPUT;
     const q = p.queue.shift();
     if (q) { p.ack = q.seq; p.last = q.inp; } else return { ...p.last, act: 0 }; // starved: keep going the same way
@@ -319,8 +329,9 @@ export class Sim {
     return q.inp;
   }
   private stepEnt(e: Ent, inp: Input, p?: Player) {
-    const before = e.mode;
+    const before = e.mode, had = e.item;
     stepBody(e, inp, e.guard);
+    this.gadgets(e, inp, before, had);
     if (e.cheeks > 0) e.cheeks = Math.max(0, e.cheeks - DT / 9);
     if (e.mode === MODE.PUSH && e.modeT === 19) this.push(e, p); // the shove lands after a short wind-up
     if (e.mode === MODE.WHISTLE && before !== MODE.WHISTLE) this.whistle(e);
@@ -356,6 +367,7 @@ export class Sim {
     return -1;
   }
   private mischief(p: Player, e: Ent, inp: Input) {
+    if (e.mode === MODE.BOX) { p.working = true; return; }
     const press = (inp.btn & BTN_WORK) !== 0, edge = press && !p.working;
     p.working = press;
     if (inp.act === ACT.PASS && !isFrozen(e.mode)) this.pass(p, e);
@@ -380,7 +392,7 @@ export class Sim {
     if (need === ST.SAUSAGE) e.cheeks = Math.min(1, e.cheeks + DT / 2.6);
     if (this.work[need] < 1) return;
     e.mode = MODE.FREE;
-    if (need === ST.CHICKEN) { this.work[0] = 0; this.chicken = 1; e.chicken = true; e.load = 1; this.sendWorld(); return; }
+    if (need === ST.CHICKEN) { this.work[0] = 0; this.chicken = 1; e.chicken = true; e.load = 1; e.ink = RULES.ink; this.sendWorld(); return; }
     if (need === ST.STICKER && this.guard?.ent) this.guard.ent.sticker = true;
     if (need === ST.CRABS) for (const n of this.ents) if (!n.pid && dist(n, STATIONS[1]) < 7) this.scare(n, STATIONS[1]);
     if (need === ST.CANS) for (const n of this.ents) if (!n.pid && dist(n, STATIONS[6]) < 5) this.scare(n, STATIONS[6]);
@@ -392,7 +404,7 @@ export class Sim {
     this.taken.delete(n.brain.spot); n.brain.go(n, pick(far, this.rng), true);
   }
   private finish(i: number, p: Player, e: Ent) {
-    this.done |= 1 << i; p.score++; p.stats.tasks++; p.heat = 1; this.calm = RULES.calm;
+    this.done |= 1 << i; p.score++; p.stats.tasks++; p.heat = 1; e.ink = RULES.ink; this.calm = RULES.calm;
     const g = this.guard;
     for (const q of this.players) if (q.online && q !== g) this.out.json(q.pid, { t: 'fx', kind: 'done', x: e.x, z: e.z, n: i });
     if (i !== ST.STICKER) {
@@ -409,6 +421,7 @@ export class Sim {
     if (!o) return;
     const from = e.chicken ? e : o, to = e.chicken ? o : e;
     from.chicken = false; from.load = 0; to.chicken = true; to.load = 1; this.work[0] = 0;
+    from.ink = to.ink = Math.max(from.ink, to.ink);
     setMode(from, MODE.GIVE); setMode(to, MODE.TAKE);
     from.yaw = Math.atan2(to.x - from.x, to.z - from.z); to.yaw = wrap(from.yaw + Math.PI);
     if (!to.pid) this.advance(p, 3, 1, 1);
@@ -438,6 +451,86 @@ export class Sim {
     this.all({ t: 'fx', kind: 'door', x: d.x, z: d.z });
   }
 
+  // ---- things to pick up. Ordinary shoppers take and use them too, so a gadget in use proves nothing ----
+  private gadgets(e: Ent, inp: Input, before: number, had: number) {
+    const fx = (kind: 'sip' | 'hic' | 'box' | 'unbox' | 'lamp') => this.all({ t: 'fx', kind, x: e.x, z: e.z, b: e.id });
+    if (e.ink > 0) e.ink--;
+    if (e.lamp > 0) e.lamp--;
+    if (had === ITEM.LAMP && !e.item) { e.lamp = RULES.lamp; fx('lamp'); }
+    if (e.mode !== before) { if (e.mode === MODE.DRINK) fx('sip'); if (e.mode === MODE.BOX) fx('box'); if (before === MODE.BOX) fx('unbox'); }
+    if (!e.guard && e.zip > 0 && e.zip <= ZIP.HIC && e.zip % 38 === 0 && !e.goneT) fx('hic');
+    if (e.mode === MODE.LAY && e.modeT === 7) { // the peel lands just behind the heels
+      const at = { x: e.x - Math.sin(e.yaw) * 0.5, z: e.z - Math.cos(e.yaw) * 0.5 }; collide(at, 0.2);
+      this.peels.push({ id: this.nextThing++, k: ITEM.BANANA, ...at, by: e.id, until: this.tickNo + RULES.peelLife });
+      if (this.peels.length > RULES.peels) this.peels.shift();
+      this.sendWorld();
+    }
+    if (this.live && inp.act === ACT.USE && !had && before !== MODE.BOX && !isFrozen(before) && e.load !== 2) {
+      const t = this.inReach(e);
+      if (!t) return;
+      this.things = this.things.filter((q) => q !== t); e.item = t.k; setMode(e, MODE.PICK);
+      const i = STOCK.findIndex((s) => s.k === t.k); this.restock[i] = Math.max(this.restock[i], this.tickNo + STOCK[i].again * 30);
+      this.all({ t: 'fx', kind: 'pick', x: t.x, z: t.z, b: e.id, n: t.k }); this.sendWorld();
+    }
+  }
+  private inReach(e: Ent) {
+    let best: Thing | null = null, bd = RULES.pickRange;
+    for (const t of this.things) { const d = dist(t, e); if (d < bd && forGuard(t.k) === e.guard) { bd = d; best = t; } }
+    return best;
+  }
+  private runThings() {
+    let changed = false;
+    STOCK.forEach((s, i) => {
+      if (this.tickNo < this.restock[i] || this.things.filter((t) => t.k === s.k).length >= s.n) return;
+      for (let n = 0; n < 40; n++) { // beside a shelf, clear of the wet floor, spread over the shop
+        const q = pick(SPOTS, this.rng), side = this.rng() < 0.5 ? 1 : -1, x = q.x + Math.cos(q.yaw) * 0.85 * side, z = q.z - Math.sin(q.yaw) * 0.85 * side;
+        if (!free(x, z, 0.3) || inWet({ x, z }) || inPit({ x, z }) || !lineClear(q.x, q.z, x, z) || this.things.some((t) => dist(t, { x, z }) < 5) || [...STATIONS, ...DOORS, DESK, EXIT].some((t) => dist(t, { x, z }) < 1.5)) continue;
+        this.things.push({ id: this.nextThing++, k: s.k, x, z }); changed = true;
+        if (this.things.filter((t) => t.k === s.k).length >= s.n) this.restock[i] = 0; break;
+      }
+    });
+    const kept = this.peels.length;
+    this.peels = this.peels.filter((q) => this.tickNo < q.until);
+    if (this.peels.length !== kept) changed = true;
+    for (const q of [...this.peels]) for (const e of this.ents) {
+      const d = dist(q, e);
+      if (q.by === e.id) { if (d > 0.9) q.by = 0; continue; } // you have to get clear of your own peel first
+      const v = Math.hypot(e.vx, e.vz);
+      if (d > 0.36 || v < 0.7 || e.goneT || e.mode === MODE.FALL || e.mode === MODE.CAUGHT) continue;
+      e.prompt = null; setMode(e, MODE.FALL); e.yaw = Math.atan2(e.vx, e.vz); e.vx *= 3.6 / v; e.vz *= 3.6 / v;
+      const p = this.owner(e); if (p) p.stats.slips++;
+      this.peels = this.peels.filter((o) => o !== q); changed = true;
+      this.all({ t: 'fx', kind: 'slip', x: q.x, z: q.z, b: e.id, n: q.id }); break;
+    }
+    const g = this.guard?.ent, on = !!g && g.lamp > 0;
+    for (const e of this.ents) e.lit = on && e.ink > 0 && !e.guard && dist(e, g!) < RULES.lampRange && lineClear(e.x, e.z, g!.x, g!.z, 0.02);
+    if (this.tickNo >= this.errand && !this.event.id && this.phase === PHASE.PLAY) { // now and then a shopper (or a bot) fancies something
+      this.errand = this.tickNo + 30 * (7 + this.rng() * 7);
+      const t = this.things.filter((q) => !forGuard(q.k));
+      if (t.length) {
+        const to = pick(t, this.rng), who = this.ents.filter((e) => { const p = this.owner(e); return !e.guard && !e.item && !e.goneT && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.load && dist(e, to) < 13 && (!p || (!p.online && p.mission < 0 && !p.helps)); });
+        if (who.length) { const e = pick(who, this.rng); this.taken.delete(e.brain.spot); e.brain.spot = -1; e.brain.go(e, { x: to.x, z: to.z, yaw: e.yaw }); }
+      }
+    }
+    if (changed) this.sendWorld();
+  }
+  /** What a computer-run shopper does with things. Null: nothing, carry on. */
+  private fiddle(e: Ent, p?: Player): Input | null {
+    if (!this.live || isFrozen(e.mode)) return null;
+    const r = this.rng, g = this.guard, gd = g?.ent ? dist(g.ent, e) : 99;
+    if (e.mode === MODE.BOX) return this.phase === PHASE.ESCAPE || r() < 1 / 420 ? pose(ACT.USE) : IDLE_INPUT;
+    if (e.load === 2 || e.prompt || isWork(e.mode) || p?.helps) return null;
+    const still = Math.hypot(e.vx, e.vz) < 0.4;
+    if (!e.item) return (still || dist(e, e.brain.goal ?? e) < 0.7) && r() < 0.04 && this.inReach(e) ? pose(ACT.USE) : null;
+    if (this.event.id) return null;
+    if (p && e.item === ITEM.BANANA) return gd < 7 && r() < 0.03 ? pose(ACT.USE) : null;
+    if (p && e.item === ITEM.SODA) return g?.chase === e && gd < 6 && r() < 0.1 ? pose(ACT.USE) : null;
+    if (e.item === ITEM.BOX && (!still || (p && (p.mission >= 0 || e.chicken || gd > 9)))) return null;
+    return r() < 1 / 260 ? pose(ACT.USE) : null;
+  }
+  /** Fizzy legs run, whoever they belong to. */
+  private hurry(e: Ent, i: Input): Input { return isFast(e, e.guard) && (i.mx || i.mz) && !inWet(e) && !e.guard ? { ...i, btn: i.btn | BTN_RUN } : i; }
+
   // ---- the mannequin: two people, one stiff "customer" ----
   private tryLift() {
     const m = this.mannequin, hands = this.ents.filter((n) => n.mode === MODE.LIFT && n.pid && !n.chicken);
@@ -465,7 +558,7 @@ export class Sim {
     if (dist(m, MANNEQUIN_DROP) < MANNEQUIN_DROP.r) {
       const pa = this.owner(a), pb = this.owner(b);
       a.load = b.load = 0; m.s = 'done'; m.x = MANNEQUIN_DROP.x; m.z = MANNEQUIN_DROP.z; m.a = m.b = 0; this.sendWorld();
-      if (pb) { pb.score++; pb.stats.tasks++; }
+      b.ink = RULES.ink; if (pb) { pb.score++; pb.stats.tasks++; }
       if (pa) this.finish(ST.MANNEQUIN, pa, a);
     }
   }
@@ -503,7 +596,7 @@ export class Sim {
     this.all({ t: 'fx', kind: 'push', x: e.x, z: e.z, n: o ? 1 : 0 });
     if (!o) return;
     const a = Math.atan2(o.x - e.x, o.z - e.z);
-    o.prompt = null; setMode(o, MODE.FALL);
+    o.prompt = null; setMode(o, MODE.FALL); o.ink = Math.max(o.ink, e.ink); // dirty hands leave a mark on whoever they shove
     o.vx = Math.sin(a) * 4.6; o.vz = Math.cos(a) * 4.6; // keeps facing where it faced, so a push from the side tumbles sideways
     if (p && this.live) { p.stats.pushes++; if (o.pid) this.advance(p, 1, 1, Math.min(2, this.players.length - 1)); }
   }
@@ -607,7 +700,7 @@ export class Sim {
     if (ev.warn) { if (ev.t <= 0) { ev.warn = false; ev.t = EVENTS[ev.id].seconds; ev.step = -1; } return; }
     if (ev.id === EV.DANCE) {
       const s = Math.floor((EVENTS[1].seconds - ev.t) / 1.6);
-      if (s !== ev.step && s < 4) { ev.step = s; const key = 1 + Math.floor(this.rng() * 4); for (const e of this.ents) if (!e.guard && !isFrozen(e.mode) && !e.goneT) e.prompt = { key, t: 1.15, len: 1.15, kind: 'dance', reply: this.replyAt(this.owner(e)) }; }
+      if (s !== ev.step && s < 4) { ev.step = s; const key = 1 + Math.floor(this.rng() * 4); for (const e of this.ents) if (!e.guard && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.goneT) e.prompt = { key, t: 1.15, len: 1.15, kind: 'dance', reply: this.replyAt(this.owner(e)) }; }
     } else if (ev.id === EV.STAR) {
       const el = EVENTS[6].seconds - ev.t, s = Math.floor((el - 3.4) / 2.3), star = ev.star;
       if (star && this.ents.includes(star)) {
@@ -756,7 +849,7 @@ export class Sim {
       for (const o of this.ents) {
         if (o.guard) continue;
         const v = Math.hypot(o.vx, o.vz), crowdRuns = this.event.id === EV.SALE || this.event.id === EV.STAR || this.event.id === EV.QUEUE;
-        const odd = isWork(o.mode) ? 0.2 : o.load === 2 ? 0.2 : o.mode === MODE.PUSH || o.mode === MODE.DOOR ? 0.08 : o.chicken ? 0.05 : o.mode === MODE.FLUB ? 0.012
+        const odd = o.lit ? 0.35 : o.mode === MODE.BOX ? (v > 0.2 ? 0.05 : 0.0006) : isWork(o.mode) ? 0.2 : o.load === 2 ? 0.2 : o.mode === MODE.PUSH || o.mode === MODE.DOOR ? 0.08 : o.chicken ? 0.05 : o.mode === MODE.FLUB ? 0.012
           : freeze && v > 0.5 ? 0.05 : v > (RUN + WALK) / 2 && !crowdRuns ? 0.004 : 0.00004 + (this.owner(o)?.heat ?? 0) * (this.phase === PHASE.ESCAPE ? 0.03 : 0.014); // somebody saw who was hanging around there
         if (r() < odd && sees(o, 10.5)) { p.chase = o; p.react = 14; br.stop(); break; }
       }
@@ -767,15 +860,22 @@ export class Sim {
       if (!this.ents.includes(o) || o.goneT || p.react < -210) { p.chase = null; br.stop(); return IDLE_INPUT; }
       if (this.suspect(e) === o && d < 2.0) {
         // a hunch gets a question first; caught red-handed gets the whistle
-        const sure = isWork(o.mode) || o.load > 0 || o.mode === MODE.FLUB || p.react < -60;
+        const sure = o.lit || isWork(o.mode) || o.load > 0 || o.mode === MODE.FLUB || p.react < -60;
         if (!sure && this.askCool <= 0) { p.react = -61; return aim(0, 0, 0, ACT.ASK); }
         if (o.mode === MODE.ASKED) return IDLE_INPUT;
         if (o.mode >= MODE.WAVE && o.mode <= MODE.SHRUG && !o.load && (this.owner(o)?.heat ?? 0) < 0.45) { p.chase = null; br.stop(20); return IDLE_INPUT; } // good answer, off you go
         p.chase = null; return aim(0, 0, 0, ACT.WHISTLE);
       }
+      if (d > 4 && e.item === ITEM.COFFEE) return pose(ACT.USE);
       if (d < 2.4 && lineClear(e.x, e.z, o.x, o.z)) return aim(dx / d, dz / d, 0);
       if (this.tickNo % 12 === 0 || !br.path.length) br.go(e, { x: o.x, z: o.z, yaw: Math.atan2(dx, dz) }, d > 3.5);
       return br.follow(e);
+    }
+    if (e.item === ITEM.LAMP && this.ents.some((o) => o.ink > 60 && dist(o, e) < RULES.lampRange && lineClear(e.x, e.z, o.x, o.z, 0.02))) return pose(ACT.USE);
+    if (!e.item && this.phase === PHASE.PLAY) { // worth a small detour
+      const t = this.things.find((q) => forGuard(q.k) && dist(q, e) < 8);
+      if (t && dist(t, e) < RULES.pickRange - 0.2) return pose(ACT.USE);
+      if (t && r() < 0.03) br.go(e, { x: t.x, z: t.z, yaw: e.yaw });
     }
     if (br.wait > 0) { br.wait--; return IDLE_INPUT; }
     if (this.phase === PHASE.ESCAPE && (!br.goal || br.arrived)) { br.go(e, { x: EXIT.x + (r() - 0.5) * 4, z: 13.4, yaw: Math.PI + (r() - 0.5) * 2 }, dist(e, EXIT) > 8); br.duty = 1; }
@@ -802,7 +902,8 @@ export class Sim {
   private sendPick(only?: Player) { for (const p of only ? [only] : this.players) if (p.online && p.caught && !p.late && this.phase === PHASE.PLAY) this.out.json(p.pid, { t: 'pick', options: this.options, chosen: this.chosen }); }
   private sendWorld(only?: Player) {
     for (const p of only ? [only] : this.players) if (p.online)
-      this.out.json(p.pid, { t: 'world', chicken: p.guard && this.chicken === 1 ? 0 : this.chicken, mannequin: { ...this.mannequin } });
+      this.out.json(p.pid, { t: 'world', chicken: p.guard && this.chicken === 1 ? 0 : this.chicken, mannequin: { ...this.mannequin },
+        things: this.things, peels: this.peels.map(({ id, k, x, z }) => ({ id, k, x, z })) });
   }
   sendState() {
     const host = this.host;
@@ -818,7 +919,7 @@ export class Sim {
   snapshot(p: Player): ArrayBuffer {
     const blind = p.guard && this.phase === PHASE.PREP, e = p.ent, ev = this.event;
     let target = 0, progress = 0, pass = 0;
-    if (e && this.live && !isFrozen(e.mode)) {
+    if (e && this.live && !isFrozen(e.mode) && e.mode !== MODE.BOX) {
       if (p.guard) target = dist(e, DESK) < 1.3 && !this.suspect(e) ? PROMPT.DESK : this.suspect(e)?.id ?? 0;
       else {
         const o = this.option(p, e);
@@ -831,9 +932,9 @@ export class Sim {
     return encodeSnap({ tick: this.tickNo, phase: this.phase, time: this.time, done: p.guard && this.live ? this.done & ~(1 << ST.STICKER) : this.done, whistles: this.whistles, calm: this.calm,
       progress: Math.min(1, progress), target, ack: p.ack, ev: ev.id, evWarn: ev.warn, evT: ev.t, key: e?.prompt?.key ?? 0, keyT: e?.prompt ? e.prompt.t / e.prompt.len : 0,
       ask: this.askCool, pass, watched: g?.mode === MODE.WATCH,
-      self: e ? { x: e.x, z: e.z, vx: e.vx, vz: e.vz, yaw: e.yaw, mode: e.mode, modeT: e.modeT, load: e.load } : null,
+      self: e ? { x: e.x, z: e.z, vx: e.vx, vz: e.vz, yaw: e.yaw, mode: e.mode, modeT: e.modeT, load: e.load, item: e.item, zip: e.zip } : null,
       ents: this.ents.filter((o) => (!blind || o === e) && !(o.goneT > 0 && o.goneT < 30 && o !== e)).map((o) => ({ id: o.id, x: o.x, z: o.z, yaw: o.yaw, mode: o.mode, vx: o.vx + o.sx, vz: o.vz + o.sz,
-        flags: (o.chicken ? 1 : 0) | (o.sticker && !(p.guard && this.live) ? 2 : 0) | (o.star ? 4 : 0) | (o.load === 2 ? 8 : 0) | (Math.min(7, Math.round(o.cheeks * 7)) << 4) })) });
+        flags: (o.chicken ? 1 : 0) | (o.sticker && !(p.guard && this.live) ? 2 : 0) | (o.star ? 4 : 0) | (o.load === 2 ? 8 : 0) | (Math.min(7, Math.round(o.cheeks * 7)) << 4) | (o.lit ? 128 : 0) | (o.lamp > 0 ? 256 : 0) })) });
   }
 }
 export const cleanName = (s: unknown) => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);

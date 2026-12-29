@@ -9,6 +9,7 @@ export const RADIUS = 0.34;
 export const SHELF_H = 3.0;
 export const CEILING = 4.8;
 
+export const CARTON = 0.86;
 const c = (kind: string, x: number, z: number, w: number, d: number, h: number): Box =>
   ({ kind, x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2, h });
 const T = 1.1; // shelf thickness
@@ -59,6 +60,8 @@ export const BOXES: Box[] = [
   c('stall', 8.6, 7.2, 1.3, 3.4, 0.95), c('stall', 13.0, 4.7, 3.6, 1.3, 0.95), c('stall', 17.6, 7.0, 1.3, 3.4, 0.95), c('pile', 13.0, 8.2, 2.1, 2.1, 1.1),
   // front of house
   c('cashier', -8.4, 11.6, 1.0, 2.6, 0.95), c('cashier', -4.6, 12.1, 1.0, 2.6, 0.95), c('cashier', -0.8, 12.1, 1.0, 2.6, 0.95), c('cashier', 3.0, 11.6, 1.0, 2.6, 0.95),
+  // ordinary cartons waiting to be unpacked: a player under one looks just the same
+  c('carton', -9, 16.5, CARTON, CARTON, CARTON), c('carton', 0.8, 16.5, CARTON, CARTON, CARTON), c('carton', 8.6, 16.5, CARTON, CARTON, CARTON), c('carton', 18.5, 16.5, CARTON, CARTON, CARTON), c('carton', -23.5, -0.7, CARTON, CARTON, CARTON), c('carton', -10, -7.2, CARTON, CARTON, CARTON), c('carton', 6.4, -7.2, CARTON, CARTON, CARTON), c('carton', -12.4, 11, CARTON, CARTON, CARTON), c('carton', -14.3, 5.3, CARTON, CARTON, CARTON),
   c('locker', -13, 16.4, 7, 1.0, 2.1), c('desk', 22.6, 12.6, 1.1, 3.0, 0.95), c('gumball', 9.6, 16.2, 1.0, 1.0, 1.6), c('plant', 19.4, 16.2, 0.9, 0.9, 1.5), c('plant', -18.4, 16.2, 0.9, 0.9, 1.5), c('carts', 3.4, 16.1, 4.2, 1.1, 1.0), c('sofa', -4.4, 16.2, 3.0, 1.2, 0.9), c('fridge', 23.4, 9.0, 1.0, 1.8, 2.4),
 ];
 
@@ -97,7 +100,7 @@ export const SALES: { name: string; x: number; z: number; spots: Spot[] }[] = [
 export const QUEUE: Spot[] = [9.4, 8.3, 7.2, 6.3].flatMap((z) => Array.from({ length: 15 }, (_, i) => ({ x: 5.6 - i * 1.1, z, yaw: 0 }))).filter((p) => free(p.x, p.z));
 
 // Places where shoppers stop: along every face of everything worth looking at.
-const DULL = new Set(['wall', 'plant', 'podium', 'desk', 'speaker', 'bear', 'castle', 'booth', 'console', 'carts']);
+const DULL = new Set(['wall', 'plant', 'podium', 'desk', 'speaker', 'bear', 'castle', 'booth', 'console', 'carts', 'carton']);
 export const SPOTS: Spot[] = [
   ...STATIONS.slice(0, 7).map(({ x, z, yaw }) => ({ x, z, yaw })), { ...FITTING },
   ...BOXES.filter((b) => !DULL.has(b.kind)).flatMap((b) => {

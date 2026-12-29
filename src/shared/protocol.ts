@@ -20,6 +20,8 @@ export interface Look { skin: number; shirt: number; pants: number; hair: number
 export interface EntInfo { id: number; look: Look; guard: boolean }
 export interface PlayerInfo { pid: number; name: string; score: number; ent: number; guard: boolean; caught: boolean; escaped: boolean; late: boolean; bot: boolean; host: boolean; online: boolean }
 export interface MannequinState { s: 'home' | 'carry' | 'down' | 'done'; a: number; b: number; x: number; z: number }
+/** Something to pick up (k is an ITEM), or a peel waiting on the floor. */
+export interface Thing { id: number; k: number; x: number; z: number }
 export interface Award { name: string; title: string; detail: string }
 
 /** Control messages, server to client (JSON). Movement goes in binary snapshots. */
@@ -27,11 +29,11 @@ export type ServerMsg =
   | { t: 'you'; pid: number; token: string }
   | { t: 'state'; phase: number; round: number; rounds: number; players: PlayerInfo[]; quota: number; pub: boolean }
   | { t: 'ents'; ents: EntInfo[]; self: number }
-  | { t: 'world'; chicken: number; mannequin: MannequinState }
+  | { t: 'world'; chicken: number; mannequin: MannequinState; things: Thing[]; peels: Thing[] }
   | { t: 'mission'; text: string; done: boolean }
   | { t: 'pick'; options: number[]; chosen: number }
   | { t: 'event'; id: number; at: number; x: number; z: number }
-  | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
+  | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress' | 'pick' | 'sip' | 'hic' | 'box' | 'unbox' | 'lamp' | 'slip'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
   | { t: 'result'; winner: 'actors' | 'guard'; reason: string; awards: Award[] }
   | { t: 'error'; text: string };
 export type ClientMsg =
@@ -40,15 +42,15 @@ export type ClientMsg =
 /** A line on the list of public rooms. */
 export interface RoomInfo { code: string; host: string; players: number; max: number; playing: boolean }
 
-/** flags: 1 chicken bulge, 2 paper on back, 4 spotlight, 8 carrying mannequin, 16.. cheeks (0-7) */
+/** flags: 1 chicken bulge, 2 paper on back, 4 spotlight, 8 carrying mannequin, 16.. cheeks (0-7), 128 stained hands shining under the lamp, 256 lamp switched on */
 export interface SnapEnt { id: number; x: number; z: number; yaw: number; mode: number; vx: number; vz: number; flags: number }
 export interface Snap {
   tick: number; phase: number; time: number; done: number; whistles: number; calm: number; progress: number; target: number;
   ev: number; evWarn: boolean; evT: number; key: number; keyT: number; ask: number; pass: number; watched: boolean;
-  ack: number; self: { x: number; z: number; vx: number; vz: number; yaw: number; mode: number; modeT: number; load: number } | null;
+  ack: number; self: { x: number; z: number; vx: number; vz: number; yaw: number; mode: number; modeT: number; load: number; item: number; zip: number } | null;
   ents: SnapEnt[];
 }
-const HEAD = 25, SELF = 24, ENT = 11, VEL = 20; // velocity in 1/20 m/s
+const HEAD = 25, SELF = 26, ENT = 12, VEL = 20; // velocity in 1/20 m/s
 
 const clamp8 = (n: number) => Math.max(-127, Math.min(127, Math.round(n)));
 const u8 = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -63,13 +65,13 @@ export function encodeSnap(s: Snap): ArrayBuffer {
   if (s.self) {
     const b = s.self;
     for (const f of [b.x, b.z, b.vx, b.vz, b.yaw]) { v.setFloat32(o, f); o += 4; }
-    v.setUint8(o, b.mode); v.setUint16(o + 1, b.modeT); v.setUint8(o + 3, b.load); o += 4;
+    v.setUint8(o, b.mode); v.setUint16(o + 1, b.modeT); v.setUint8(o + 3, b.load); v.setUint8(o + 4, b.item); v.setUint8(o + 5, b.zip); o += 6;
   }
   v.setUint8(o++, s.ents.length);
   for (const e of s.ents) {
     v.setUint8(o, e.id); v.setInt16(o + 1, Math.round(e.x * 1000)); v.setInt16(o + 3, Math.round(e.z * 1000));
     v.setInt16(o + 5, Math.round((e.yaw / Math.PI) * 32767)); v.setUint8(o + 7, e.mode);
-    v.setInt8(o + 8, clamp8(e.vx * VEL)); v.setInt8(o + 9, clamp8(e.vz * VEL)); v.setUint8(o + 10, e.flags); o += ENT;
+    v.setInt8(o + 8, clamp8(e.vx * VEL)); v.setInt8(o + 9, clamp8(e.vz * VEL)); v.setUint16(o + 10, e.flags); o += ENT;
   }
   return v.buffer as ArrayBuffer;
 }
@@ -78,13 +80,13 @@ export function decodeSnap(buf: ArrayBuffer): Snap {
   let o = HEAD, self: Snap['self'] = null;
   if (v.getUint8(16)) {
     const f = () => { const r = v.getFloat32(o); o += 4; return r; };
-    self = { x: f(), z: f(), vx: f(), vz: f(), yaw: f(), mode: v.getUint8(o), modeT: v.getUint16(o + 1), load: v.getUint8(o + 3) };
-    o += 4;
+    self = { x: f(), z: f(), vx: f(), vz: f(), yaw: f(), mode: v.getUint8(o), modeT: v.getUint16(o + 1), load: v.getUint8(o + 3), item: v.getUint8(o + 4), zip: v.getUint8(o + 5) };
+    o += 6;
   }
   const n = v.getUint8(o++), ents: SnapEnt[] = [];
   for (let i = 0; i < n; i++, o += ENT) ents.push({
     id: v.getUint8(o), x: v.getInt16(o + 1) / 1000, z: v.getInt16(o + 3) / 1000,
-    yaw: (v.getInt16(o + 5) / 32767) * Math.PI, mode: v.getUint8(o + 7), vx: v.getInt8(o + 8) / VEL, vz: v.getInt8(o + 9) / VEL, flags: v.getUint8(o + 10),
+    yaw: (v.getInt16(o + 5) / 32767) * Math.PI, mode: v.getUint8(o + 7), vx: v.getInt8(o + 8) / VEL, vz: v.getInt8(o + 9) / VEL, flags: v.getUint16(o + 10),
   });
   return { tick: v.getUint32(1), phase: v.getUint8(5), time: v.getUint16(6) / 10, done: v.getUint8(8), whistles: v.getUint8(9), calm: v.getUint8(17),
     progress: v.getUint8(10) / 255, target: v.getUint8(11), ack: v.getUint32(12), ev: v.getUint8(18) & 15, evWarn: (v.getUint8(18) & 16) > 0, evT: v.getUint8(19) / 10,

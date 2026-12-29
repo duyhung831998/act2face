@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import './light.ts';
-import { buildScene, hole, inside, studio } from './scene.ts';
+import { porthole, buildScene, hole, inside, studio } from './scene.ts';
 import { CCTV, drawMap, World, type Ctx } from './world.ts';
 import { Crowd, type Actor } from './characters.ts';
 import { Animator, gaitOf, P } from './pose.ts';
@@ -11,8 +11,9 @@ import { Fx as Dust } from './fx.ts';
 import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
 import { announce, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
-import { ACT, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
+import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
 import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
+import { icon, ITEMS, Things } from './items.ts';
 import { BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, MANNEQUIN_DROP, SALES, ST, STATIONS, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -72,7 +73,7 @@ const handlers = {
       const was = state?.phase; state = m; pred.guard = amGuard();
       if (m.phase !== was) phaseChanged(m.phase);
       ui();
-    } else if (m.t === 'world') { world.chicken = m.chicken; world.mannequin = m.mannequin; }
+    } else if (m.t === 'world') { world.chicken = m.chicken; world.mannequin = m.mannequin; things.sync(m.things, m.peels, performance.now() / 1000); }
     else if (m.t === 'mission') { if (m.done && !secret?.done) { sfx.mission(); banner('Xong nhiệm vụ bí mật, thêm 2 điểm!', 'good'); } secret = m; ui(); }
     else if (m.t === 'pick') { choice = m; ui(); }
     else if (m.t === 'event') { sale = m.id === EV.SALE ? { x: SALES[m.at].x, z: SALES[m.at].z } : null; starAt = m; evTotal = EVENTS[m.id].seconds; announce(m.id === EV.SALE ? `${EVENTS[m.id].call} ở ${SALES[m.at].name}` : EVENTS[m.id].call); }
@@ -84,8 +85,8 @@ const handlers = {
 function phaseChanged(ph: number) {
   if (ph !== PHASE.REVEAL) { result = null; replay = null; queue = []; }
   if (overlay === 'name') show('');
-  if (ph === PHASE.PREP) { fresh(); world.reset(); clips = []; pins = []; secret = choice = null; follow = -1; tips.clear(); camPitch = 0.3; startDraw(); } else endDraw();
-  if (ph === PHASE.LOBBY) { fresh(); world.reset(); }
+  if (ph === PHASE.PREP) { fresh(); world.reset(); things.reset(); slipped.clear(); clips = []; pins = []; secret = choice = null; follow = -1; tips.clear(); camPitch = 0.3; startDraw(); } else endDraw();
+  if (ph === PHASE.LOBBY) { fresh(); world.reset(); things.reset(); slipped.clear(); }
   if (ph === PHASE.REVEAL) { queue = [...clips].sort((a, b) => +b.wrong - +a.wrong).slice(0, 2); camT = 0; follow = -1; choice = null; }
 }
 const KEYNAME = ['', 'vẫy tay', 'cúi chào', 'giơ ngón cái', 'nhún vai'];
@@ -106,12 +107,19 @@ function fx(m: Fx) {
     case 'ask': sfx.ask(x, z); if (g) banner(`Khách phải ${KEYNAME[m.n!]}. Nhìn kỹ nhé!`); break;
     case 'reply': sfx.reply(x, z, !!m.n, 220 + ((m.b ?? 0) * 37) % 160); break;
     case 'pass': sfx.pass(x, z); if (m.b === selfId) banner('Bạn đang ôm con gà!'); break;
+    case 'pick': sfx.pick(x, z); if (m.b === selfId) banner(`${ITEMS[m.n!].name}: ${ITEMS[m.n!].tip}`); break;
+    case 'sip': sfx.sip(x, z); break;
+    case 'hic': sfx.hic(x, z, 300 + ((m.b ?? 0) * 37) % 190); { const a = actors.get(m.b!); if (a) a.anim.hicT = 0; } break;
+    case 'box': case 'unbox': sfx.box(x, z, m.kind === 'box'); break;
+    case 'lamp': sfx.lamp(x, z); if (g) banner('Đèn soi đang bật: tìm bàn tay phát sáng!'); else banner('Bảo vệ bật đèn soi, ai vừa phá đồ thì tránh xa!', 'bad'); break;
+    case 'slip': slipped.set(m.b!, now); things.slip(m.n!, x, z); sfx.slip(x, z); if (m.b === selfId) banner('Giẫm phải vỏ chuối!', 'bad'); break;
     case 'door': world.door(x, z, now); sfx.door(x, z); break;
     case 'dress': world.dress(now); sfx.curtain(x, z); break;
     case 'open': announce('Siêu thị sắp đóng cửa, mời quý khách ra về'); banner(g ? 'Chúng nó phá đủ rồi! Chặn ở cửa ra!' : 'Phá đủ rồi! Đi ra cửa như khách bình thường', g ? 'bad' : 'good'); break;
     case 'escape': sfx.escape(); banner(`${m.text} đã thoát!`, g ? 'bad' : 'good'); break;
   }
 }
+const things = new Things(scene, porthole), slipped = new Map<number, number>();
 let bannerT = 0;
 function banner(t: string, cls = '') { const b = $('banner'); b.textContent = t; b.className = 'on ' + cls; clearTimeout(bannerT); bannerT = window.setTimeout(() => (b.className = cls), 3000); }
 
@@ -194,6 +202,7 @@ function show(what: string) {
   if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><div class="cols">
     <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách ít khi chạy, hay dừng lại ngắm đồ.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
     <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
+    <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
     <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
   else if (what === 'name') {
@@ -211,7 +220,7 @@ function show(what: string) {
   }
   $('ok').onclick = () => show('');
 }
-function leave() { show(''); link?.close(); link = null; snap = null; ents.clear(); fresh(); world.reset(); if (!soloMode) history.replaceState(null, '', location.pathname); q.delete('room'); menu(); }
+function leave() { show(''); link?.close(); link = null; snap = null; ents.clear(); fresh(); world.reset(); things.reset(); slipped.clear(); if (!soloMode) history.replaceState(null, '', location.pathname); q.delete('room'); menu(); }
 $('gear').onclick = () => show('set');
 
 const KEYS = {
@@ -231,8 +240,8 @@ function ui() {
   $('team').hidden = !$('team').innerHTML;
   $('secret').hidden = !secret || !playing || !!p?.guard; if (secret) $('secret').innerHTML = `<b>${secret.done ? 'Xong! +2' : 'Nhiệm vụ bí mật'}</b>${esc(secret.text)}`; $('secret').className = secret?.done ? 'done' : '';
   $('keys').hidden = ph === PHASE.REVEAL || ph === PHASE.FINAL;
-  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span>`
-    : KEYS.move + `<span>${k('E')}phá</span><span>${k('Q')}chuyền gà</span><span>${k('F')}xô</span>` + KEYS.act;
+  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span><span>${k('R')}nhặt, dùng đồ</span>`
+    : KEYS.move + `<span>${k('E')}phá</span><span>${k('R')}nhặt, dùng đồ</span><span>${k('Q')}chuyền gà</span><span>${k('F')}xô</span>` + KEYS.act;
   const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span><b>${x.score}</b></li>`).join('');
   if (ph === PHASE.LOBBY) {
     document.exitPointerLock?.();
@@ -291,6 +300,7 @@ addEventListener('keydown', (e) => {
   if (n) act = snap?.key && n < 5 ? ACT.REPLY + n : n === 5 ? (isLive(state!.phase) ? 0 : ACT.DANCE) : n;
   if (e.code === 'KeyF') act = ACT.PUSH;
   if (e.code === 'KeyQ' && !g) act = ACT.PASS;
+  if (e.code === 'KeyR' && !MAU) act = ACT.USE;
   if (e.code === 'KeyE' && g) {
     if (watching()) tv = (tv + 1) % CCTV.length;
     else if (snap?.target === PROMPT.DESK) act = ACT.WATCH;
@@ -397,7 +407,15 @@ function hud(now: number) {
     if (watching()) h = chip(`${k('E')} đổi camera, ${k('WASD')} rời bàn`); else if (s.target === PROMPT.DESK) h = chip(`${k('E')} Xem camera an ninh`);
     else if (s.target) h = chip(`${s.ask > 0 ? `Hỏi thăm sau ${s.ask} giây` : `${k('E')} Hỏi thăm`} &nbsp; ${k('Chuột trái')} Bắt`);
   } else if (ph === PHASE.PREP && !g) h = chip('Bạn là người có vòng trắng dưới chân. Đi đứng như mọi vị khách khác!');
+  const body = pred.body, boxed = body?.mode === MODE.BOX;
+  if (live && self && body && !watching()) {
+    const t = !body.item && !boxed && body.load !== 2 ? things.near(self.x, self.z, g, 1.1) : null;
+    if (boxed) h = chip(`${k('R')} Bỏ thùng ra. Đứng im thì chẳng ai biết!`); else if (t) h = `${chip(`${k('R')} Nhặt ${ITEMS[t.k].name.toLowerCase()}`)}${h ? '<br>' + h : ''}`;
+  }
   put('prompt', h);
+  { const it = live && self ? body?.item ?? 0 : 0, zip = live && self && body ? (g ? body.zip / ZIP.COFFEE : Math.max(0, body.zip - ZIP.HIC) / (ZIP.SODA - ZIP.HIC)) : 0, hic = live && !g && !!body && body.zip > 0 && body.zip <= ZIP.HIC;
+    $('item').hidden = !it && zip <= 0 && !hic; put('item', it ? `${icon(it)}<span><b>${ITEMS[it].name}</b>${ITEMS[it].tip}</span>${k('R')}` : hic ? '<span><b>Hức!</b>Đang nấc cụt, đừng lại gần bảo vệ</span>' : '<span><b>Chạy nhanh!</b><i class="zip"></i></span>');
+    if (zip > 0 && !it) { const z = $('item').querySelector<HTMLElement>('.zip'); if (z) z.style.width = `${zip * 130}px`; } }
   // loudspeaker
   const ev = s.ev && live ? EVENTS[s.ev] : null; $('event').hidden = !ev;
   if (ev) { put('event', `<b>${ev.name}</b><span>${s.evWarn ? 'Chuẩn bị…' : g ? 'Xem ai làm khác đám đông' : ev.actor}</span><div class="bar"><i></i></div>`); ($('event').querySelector('.bar i') as HTMLElement).style.width = `${s.evWarn ? 100 : Math.min(100, (s.evT / evTotal) * 100)}%`; }
@@ -415,11 +433,11 @@ function hud(now: number) {
 
 let clack = 0, last = performance.now() / 1000, avg = 1 / 60, slow = 0, lastHud = 0, chatT = 0, workT = 0;
 const steps = new Map<number, number>();
-function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number) {
+function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number, slippy = false) {
   let dx = x - a.x, dz = z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
   a.x = x; a.z = z; a.yaw = yaw; a.paper = !!(flag & 2);
-  a.anim.gait = gaitOf(a); a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7 });
-  const rig = (a.rig ??= new Rig()); rig.update(a, dt, dx, dz, inWet(a));
+  a.anim.gait = gaitOf(a); a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7, lamp: !!(flag & 256) }); a.lit = !!(flag & 128);
+  const rig = (a.rig ??= new Rig()); rig.update(a, dt, dx, dz, inWet(a) || slippy);
   const e = rig.event, far = Math.hypot(a.x - focus.x, a.z - focus.z); // bodies raise dust and empty shelves
   if (e.thud) { dust.thud(e.x, e.z, e.thud); dust.smack(e.x, 0.45, e.z, e.thud * 0.7); wares.knock(e.x, e.z, e.thud * 0.22); if (far < 9) sfx.thud(e.x, e.z, 0.5); if (far < 5) dust.shake = Math.max(dust.shake, (1 - far / 5) * 0.8 * e.thud); }
   else if (e.bump) { dust.smack(e.x, 0.95, e.z, e.bump); wares.knock(e.x, e.z, 0.35 + e.bump * 0.65); if (far < 9) sfx.thud(e.x, e.z, 0.4); if (far < 5) dust.shake = Math.max(dust.shake, 0.6 * e.bump); }
@@ -452,7 +470,7 @@ export function frame(nowMs: number, draw = true) {
     const own = id === selfId && pred.body;
     if (own) pred.view(tmp); else if (!time.sample(id, tmp)) continue;
     let a = actors.get(id); if (!a) actors.set(id, (a = newActor(id, info, tmp))); a.look = info.look;
-    drawActor(a, dt, tmp.mode, flags.get(id) ?? 0, tmp.x, tmp.z, tmp.yaw); modes.set(id, tmp.mode);
+    drawActor(a, dt, tmp.mode, flags.get(id) ?? 0, tmp.x, tmp.z, tmp.yaw, now - (slipped.get(id) ?? -9) < 1.2); modes.set(id, tmp.mode);
     if (tmp.mode === MODE.FALL && a.anim.tm[MODE.FALL] < dt * 1.5 && inWet(a)) sfx.slip(a.x, a.z);
   }
   for (const id of actors.keys()) if (!ents.has(id)) { actors.delete(id); modes.delete(id); steps.delete(id); }
@@ -490,6 +508,7 @@ export function frame(nowMs: number, draw = true) {
   const s = snap, guardA = [...actors.values()].find((a) => a.guard) ?? null;
   const star = s?.ev === EV.STAR ? [...actors.entries()].find(([id]) => (flags.get(id) ?? 0) & 4)?.[1] ?? null : null;
   const ctx: Ctx = { dt, now, done: s && state && (live || ph === PHASE.REVEAL) ? s.done : 0, playing: live, escape: ph === PHASE.ESCAPE || ph === PHASE.REVEAL && !!s && s.done > 0 && result?.winner === 'actors', ev: live && s ? s.ev : 0, evWarn: !!s?.evWarn, sale: live && s?.ev === EV.SALE ? sale : null, star, guard: guardA, actors, modes, watched: !!s?.watched, focus, overview };
+  { const g = guardA && (guardA.anim.lamp > 0.3) && guardA.rig ? { hand: guardA.rig.hand[1], yaw: guardA.yaw } : null; things.update(dt, now, !!mine()?.guard, live && !cctv ? g : null); }
   world.update(ctx); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z); } }
 
   // sounds of people nearby
