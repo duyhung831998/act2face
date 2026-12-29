@@ -6,7 +6,7 @@ import { aim, Brain, pick, pose, shopper, type Rng } from './brain.ts';
 import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg, type Thing } from './protocol.ts';
 
 export const RULES = {
-  crowd: 46, maxPlayers: 5, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
+  crowd: 46, maxPlayers: 5, holdSeat: 20 * 30, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
   quota: (actors: number) => [0, 3, 4, 5, 6][Math.min(4, actors)],
   whistles: (actors: number) => actors + 2,
   whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 10, askTime: 1.7, npcFlub: 0.12, doorCool: 20, dressCool: 30,
@@ -27,8 +27,8 @@ interface Ent extends Body {
   /** ticks of stain left on the hands, ticks of lamp left, and whether a lamp shows the stain right now */ ink: number; lamp: number; lit: boolean;
 }
 interface Player {
-  pid: number; token: string; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; late: boolean; guard: boolean;
-  ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean; working: boolean; doorAt: number; dressAt: number;
+  pid: number; token: string; goneAt: number; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; late: boolean; guard: boolean;
+  ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean; working: boolean; hands: boolean; doorAt: number; dressAt: number;
   mission: number; missionAt: number; chase: Ent | null; react: number; helps: boolean;
   secret: Secret | null; stats: Stats; heat: number;
 }
@@ -74,9 +74,22 @@ export class Sim {
   constructor(out: Out, rng: Rng = Math.random) { this.out = out; this.rng = rng; }
 
   // ---- people coming and going ----
-  join(name: string, token?: string): number {
-    const old = token ? this.players.find((p) => p.token === token && !p.bot) : undefined;
+  /** The seat this person walks back into, if any. `kept`: the token was remembered by the browser, not by this very tab. */
+  seatFor(name: string, token?: string, kept = false): Player | undefined {
+    const mine = token ? this.players.find((p) => p.token === token && !p.bot && !(kept && p.online)) : undefined;
+    if (mine) return mine;
+    // Closed the tab, or came back on another device: known by name. A full house also gives away seats left empty for a while.
+    const left = this.players.filter((p) => !p.online && !p.bot).sort((a, b) => a.goneAt - b.goneAt), full = this.players.length >= RULES.maxPlayers;
+    return left.find((p) => p.name === name && (full || !name.startsWith('Khách'))) ?? (full ? left.find((p) => this.tickNo - p.goneAt > RULES.holdSeat) : undefined);
+  }
+  join(name: string, token?: string, kept = false): number {
+    name = cleanName(name);
+    const old = this.seatFor(name, token, kept);
     if (old) {
+      if (old.token !== token) { // the seat changes hands: the old key no longer fits
+        old.token = this.newToken();
+        if (name && old.name !== name) { old.name = name; old.score = 0; old.stats = newStats(); }
+      }
       old.online = true; old.queue = []; old.primed = false; old.ack = 0; old.last = IDLE_INPUT; old.mission = -1; old.helps = false;
       this.out.json(old.pid, { t: 'you', pid: old.pid, token: old.token });
       this.sendEnts(old); this.sendState(); this.sendWorld(old); this.sendSecret(old); this.sendPick(old);
@@ -87,16 +100,17 @@ export class Sim {
       if (bot < 0 || this.phase !== PHASE.LOBBY) return -1;
       this.drop(this.players[bot]);
     }
-    const p = this.addPlayer(cleanName(name) || `Khách ${this.nextPid}`, false);
+    const p = this.addPlayer(name || `Khách ${this.nextPid}`, false);
     this.out.json(p.pid, { t: 'you', pid: p.pid, token: p.token });
     // The waiting room is only a screen: nobody has a character until the round starts.
     if (this.phase !== PHASE.LOBBY) { p.late = p.caught = true; if (this.phase !== PHASE.FINAL) this.order.push(p.pid); } // watches this round, plays from the next one and gets a turn as the guard
     this.sendEnts(); this.sendState(); this.sendWorld(p);
     return p.pid;
   }
+  private newToken() { return Array.from({ length: 4 }, () => Math.floor(this.rng() * 1e9).toString(36)).join(''); }
   private addPlayer(name: string, bot: boolean): Player {
-    const p: Player = { pid: this.nextPid++, token: Array.from({ length: 4 }, () => Math.floor(this.rng() * 1e9).toString(36)).join(''), name, score: 0, bot, online: !bot,
-      caught: false, escaped: false, late: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, doorAt: 0, dressAt: 0,
+    const p: Player = { pid: this.nextPid++, token: this.newToken(), goneAt: 0, name, score: 0, bot, online: !bot,
+      caught: false, escaped: false, late: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, hands: false, doorAt: 0, dressAt: 0,
       mission: -1, missionAt: 0, chase: null, react: 0, helps: false, secret: null, stats: newStats(), heat: 0 };
     this.players.push(p);
     return p;
@@ -104,7 +118,7 @@ export class Sim {
   leave(pid: number) {
     const p = this.players.find((q) => q.pid === pid);
     if (!p) return;
-    p.online = false; p.queue = []; p.last = IDLE_INPUT;
+    p.online = false; p.goneAt = this.tickNo; p.queue = []; p.last = IDLE_INPUT;
     // Mid-game a bot drives the character until they come back.
     if (this.phase === PHASE.LOBBY || this.phase === PHASE.FINAL) this.drop(p);
     this.sendEnts(); this.sendState();
@@ -370,6 +384,9 @@ export class Sim {
     if (e.mode === MODE.BOX) { p.working = true; return; }
     const press = (inp.btn & BTN_WORK) !== 0, edge = press && !p.working;
     p.working = press;
+    if (!press) p.hands = false;
+    if (e.load === 2 && edge && !isFrozen(e.mode)) { p.hands = true; return this.letGo(); } // set it down here; E does nothing more until released
+    if (p.hands) return;
     if (inp.act === ACT.PASS && !isFrozen(e.mode)) this.pass(p, e);
     const still = !isFrozen(e.mode) && Math.hypot(e.vx, e.vz) < 0.35;
     const o = press && still ? this.option(p, e) : -1;
@@ -544,6 +561,7 @@ export class Sim {
     const m = this.mannequin;
     for (const n of this.ents) if (n.load === 2) n.load = 0;
     m.s = 'down'; m.a = m.b = 0; collide(m, 0.45); this.sendWorld();
+    this.all({ t: 'fx', kind: 'drop', x: m.x, z: m.z });
   }
   private haul() {
     const m = this.mannequin;

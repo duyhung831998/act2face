@@ -117,6 +117,11 @@ test('the mannequin takes two people', () => {
   play(sim, 4, [[a, { btn: BTN_WORK }], [b, { btn: BTN_WORK }]]);
   assert.equal(sim.mannequin.s, 'carry'); assert.equal(a.ent!.load, 2);
   put(b.ent!, a.ent!.x + 6, a.ent!.z + 1); run(sim, 2); assert.equal(sim.mannequin.s, 'down', 'too far apart: they drop it');
+  for (const [e, s] of [[a.ent!, 1], [b.ent!, -1]] as const) put(e, m.x + 0.9 * s, m.z + 0.7);
+  play(sim, 4, [[a, { btn: BTN_WORK }], [b, { btn: BTN_WORK }]]); assert.equal(m.s, 'carry');
+  play(sim, 5, [[a, { btn: BTN_WORK }]]); assert.equal(m.s, 'carry', 'the hold that lifted it does not drop it');
+  play(sim, 2, [[a, {}]]); play(sim, 40, [[a, { btn: BTN_WORK }], [b, { btn: BTN_WORK }]]);
+  assert.equal(m.s, 'down', 'a fresh press sets it down, and holding on does not lift it again'); assert.equal(a.ent!.load + b.ent!.load, 0);
   put(a.ent!, MANNEQUIN_DROP.x + 0.6, MANNEQUIN_DROP.z); put(b.ent!, MANNEQUIN_DROP.x - 0.6, MANNEQUIN_DROP.z);
   a.ent!.load = b.ent!.load = 2; Object.assign(sim.mannequin, { s: 'carry', a: a.ent!.id, b: b.ent!.id }); run(sim, 2);
   assert.equal(sim.done, 1 << ST.MANNEQUIN); assert.equal(a.score, 1); assert.equal(b.score, 1); assert.equal(a.ent!.load, 0);
@@ -323,6 +328,19 @@ test('someone who drops out can come back to the same character', () => {
   sim.leave(a.pid); run(sim, 60);
   assert.equal(sim.join('x', a.token), a.pid);
   assert.equal(a.ent!.id, id); assert.equal(a.online, true);
+});
+
+test('people who lost their tab get their seat back, and a full room gives away seats left empty', () => {
+  const { sim, actors } = started(), [a, b, c] = actors, key = a.token;
+  assert.equal(sim.join('Lạ'), -1); // five people are really here
+  assert.equal(sim.join('Lạ', key, true), -1); // a second tab cannot push the first one out
+  sim.leave(a.pid); run(sim, 30);
+  assert.equal(sim.join('Lạ'), -1); // just stepped out: the seat is held
+  assert.equal(sim.join(a.name), a.pid); // new tab, no key, same name
+  assert.notEqual(a.token, key); assert.equal(a.online, true); assert.equal(sim.players.length, 5);
+  sim.leave(b.pid); assert.equal(sim.join('Tên mới', b.token, true), b.pid); // the browser remembered the key
+  sim.leave(c.pid); run(sim, RULES.holdSeat + 5);
+  assert.equal(sim.join('Lạ'), c.pid); assert.equal(c.name, 'Lạ'); assert.equal(sim.players.length, 5);
 });
 
 test('snapshots survive the trip and bad packets are ignored', () => {

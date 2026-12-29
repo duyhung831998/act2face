@@ -88,13 +88,13 @@ export class RoomDO implements DurableObject {
       this.open = true; this.sim.pub = m.pub === true;
     }
     const tok = typeof m.token === 'string' ? m.token : undefined;
-    const old = tok ? this.sim.players.find((p) => p.token === tok) : undefined;
+    const kept = m.kept === true, name = cleanName(m.name), old = this.sim.seatFor(name, tok, kept);
     // Register the socket first: join() already sends messages to it.
-    const guess = old && !old.bot ? old.pid : this.sim.nextPid;
+    const guess = old ? old.pid : this.sim.nextPid;
     const prev = this.conns.get(guess);
     this.conns.set(guess, ws);
     if (prev && prev !== ws) try { prev.close(4000, 'Đã mở ở tab khác'); } catch { /* already gone */ }
-    if (this.sim.join(cleanName(m.name), tok) < 0) { this.conns.delete(guess); return refuse(4001, 'Phòng đã đủ 5 người.'); }
+    if (this.sim.join(name, tok, kept) < 0) { this.conns.delete(guess); return refuse(4001, 'Phòng đã đủ 5 người.'); }
     if (!this.timer) { this.next = Date.now(); this.timer = setInterval(() => this.loop(), 1000 / 60); }
     return guess;
   }
@@ -111,7 +111,7 @@ export class RoomDO implements DurableObject {
     const s = this.sim, on = s.pub && this.conns.size > 0;
     if (!on) { if (this.listed) { this.listed = ''; this.tell({ code: this.code, gone: true }); } return; }
     const lobbyPhase = s.phase === PHASE.LOBBY;
-    const info: RoomInfo = { code: this.code, host: s.host?.name ?? '', players: s.players.filter((p) => !lobbyPhase || !p.bot).length, max: 5, playing: !lobbyPhase }, key = JSON.stringify(info);
+    const info: RoomInfo = { code: this.code, host: s.host?.name ?? '', players: s.players.filter((p) => p.bot ? !lobbyPhase : p.online).length, max: 5, playing: !lobbyPhase }, key = JSON.stringify(info);
     if (key === this.listed && now - this.reportAt < REPORT_MS) return;
     this.listed = key; this.reportAt = now; this.tell(info);
   }

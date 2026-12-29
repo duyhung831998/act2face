@@ -111,6 +111,7 @@ function fx(m: Fx) {
     case 'sip': sfx.sip(x, z); break;
     case 'hic': sfx.hic(x, z, 300 + ((m.b ?? 0) * 37) % 190); { const a = actors.get(m.b!); if (a) a.anim.hicT = 0; } break;
     case 'box': case 'unbox': sfx.box(x, z, m.kind === 'box'); break;
+    case 'drop': sfx.box(x, z, false); { const me = actors.get(selfId); if (!g && me && Math.hypot(me.x - x, me.z - z) < 4) banner('Đã thả ma nơ canh xuống. Hai người giữ E để khiêng tiếp.'); } break;
     case 'lamp': sfx.lamp(x, z); if (g) banner('Đèn soi đang bật: tìm bàn tay phát sáng!'); else banner('Bảo vệ bật đèn soi, ai vừa phá đồ thì tránh xa!', 'bad'); break;
     case 'slip': slipped.set(m.b!, now); things.slip(m.n!, x, z); sfx.slip(x, z); if (m.b === selfId) banner('Giẫm phải vỏ chuối!', 'bad'); break;
     case 'door': world.door(x, z, now); sfx.door(x, z); break;
@@ -397,7 +398,8 @@ function hud(now: number) {
   let h = ''; const bar = s.progress > 0 ? `<div class="bar"><i style="width:${s.progress * 100}%"></i></div>` : '', chip = (x: string) => `<span class="p">${x}</span>`;
   if (live && self && !g) {
     const o = s.target, carry = !!(pred.body?.load), belly = pred.body?.load === 1;
-    if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}`) + bar;
+    if (pred.body?.load === 2) h = chip(`${k('E')} Thả ma nơ canh xuống`);
+    else if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}`) + bar;
     else if (o === PROMPT.PARTNER) h = chip('Cần thêm một người khiêng. Giữ E và chờ đồng đội!');
     else if (o === PROMPT.DROP) h = chip(`${k('E')} Giữ để nhét gà vào tủ`) + bar;
     else if (o === PROMPT.DOOR) h = chip(`${k('E')} Chui qua cửa kho`); else if (o === PROMPT.DRESS) h = chip(`${k('E')} Thay đồ khác`);

@@ -33,11 +33,11 @@ export type ServerMsg =
   | { t: 'mission'; text: string; done: boolean }
   | { t: 'pick'; options: number[]; chosen: number }
   | { t: 'event'; id: number; at: number; x: number; z: number }
-  | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress' | 'pick' | 'sip' | 'hic' | 'box' | 'unbox' | 'lamp' | 'slip'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
+  | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress' | 'pick' | 'sip' | 'hic' | 'box' | 'unbox' | 'drop' | 'lamp' | 'slip'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
   | { t: 'result'; winner: 'actors' | 'guard'; reason: string; awards: Award[] }
   | { t: 'error'; text: string };
 export type ClientMsg =
-  | { t: 'hello'; name: string; token?: string; pub?: boolean; make?: boolean }
+  | { t: 'hello'; name: string; token?: string; kept?: boolean; pub?: boolean; make?: boolean }
   | { t: 'start' } | { t: 'bot' } | { t: 'nobot' } | { t: 'lobby' } | { t: 'pick'; n: number } | { t: 'pub'; on: boolean } | { t: 'name'; name: string };
 /** A line on the list of public rooms. */
 export interface RoomInfo { code: string; host: string; players: number; max: number; playing: boolean }
