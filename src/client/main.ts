@@ -83,6 +83,7 @@ const handlers = {
 };
 function phaseChanged(ph: number) {
   if (ph !== PHASE.REVEAL) { result = null; replay = null; queue = []; }
+  if (overlay === 'name') show('');
   if (ph === PHASE.PREP) { fresh(); world.reset(); clips = []; pins = []; secret = choice = null; follow = -1; tips.clear(); camPitch = 0.3; startDraw(); } else endDraw();
   if (ph === PHASE.LOBBY) { fresh(); world.reset(); }
   if (ph === PHASE.REVEAL) { queue = [...clips].sort((a, b) => +b.wrong - +a.wrong).slice(0, 2); camT = 0; follow = -1; choice = null; }
@@ -140,8 +141,8 @@ function menu() {
   const enter = (code: string, pub?: boolean) => {
     if (!/^[A-Z0-9]{4,8}$/.test(code)) { $('status').textContent = 'Mã phòng gồm 4–8 chữ hoặc số.'; return; }
     clearInterval(listT); $('status').textContent = '';
-    const n = $('name') ? name() : myName; room = code; soloMode = false; history.replaceState(null, '', `?room=${code}${LAG ? '&lag=' + LAG : ''}${JITTER ? '&jitter=' + JITTER : ''}`);
-    panel.innerHTML = ''; link = online(code, n, handlers, LAG, JITTER, pub, () => enter(newCode(), pub));
+    if ($('name')) name(); room = code; soloMode = false; history.replaceState(null, '', `?room=${code}${LAG ? '&lag=' + LAG : ''}${JITTER ? '&jitter=' + JITTER : ''}`);
+    panel.innerHTML = ''; link = online(code, () => myName, handlers, LAG, JITTER, pub, () => enter(newCode(), pub));
   };
   const start = (g: boolean) => { clearInterval(listT); soloMode = true; const n = name(); panel.innerHTML = ''; link = solo(n, g, handlers, LAG, JITTER); canvas.focus(); };
   $('sa').onclick = () => start(false); $('sg').onclick = () => start(true); $('how').onclick = () => { unlock(); show('how'); }; $('set').onclick = () => { unlock(); show('set'); };
@@ -195,7 +196,11 @@ function show(what: string) {
     <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
     <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
-  else {
+  else if (what === 'name') {
+    o.innerHTML = `<form class="card" id="nameForm"><h2>Đổi tên</h2><label>Tên của bạn<input id="newName" maxlength="16" value="${esc(mine()?.name ?? myName)}" autocomplete="off"></label><div class="row"><button class="main">Lưu</button><button type="button" id="ok">Thôi</button></div></form>`;
+    $<HTMLInputElement>('newName').select();
+    $('nameForm').onsubmit = (e) => { e.preventDefault(); const n = $<HTMLInputElement>('newName').value.trim(); if (!n) return $('newName').focus(); myName = n; store.set('ten', n); link?.json({ t: 'name', name: n }); show(''); };
+  } else {
     const sl = (id: keyof typeof opt, t: string, a: number, b: number) => `<label class="sl"><span>${t}</span><input type="range" id="o_${id}" min="${a}" max="${b}" value="${opt[id]}"></label>`;
     o.innerHTML = `<div class="card"><h2>Cài đặt</h2>${sl('sfx', 'Tiếng động', 0, 100)}${sl('music', 'Nhạc', 0, 100)}${sl('sens', 'Độ nhạy chuột', 30, 220)}
       <label class="sl"><span>Hình ảnh</span><select id="o_sharp"><option value="1">Nét</option><option value="0.75">Vừa</option><option value="0.55">Nhẹ máy</option></select></label>
@@ -237,7 +242,7 @@ function ui() {
       const x = state!.players[i];
       if (!x) return `<li class="free"><i></i><span>Chỗ trống</span>${host && i === n ? '<button id="bot">Thêm máy</button>' : ''}</li>`;
       const tag = [x.pid === me ? 'bạn' : '', x.host ? 'chủ phòng' : '', x.bot ? 'máy' : ''].filter(Boolean).join(', ');
-      return `<li><i class="s${i}">${esc([...x.name][0] ?? '?')}</i><span><b>${esc(x.name)}</b>${tag ? `<small>${tag}</small>` : ''}</span>${host && x === lastBot ? '<button id="nobot">Bớt</button>' : ''}</li>`;
+      return `<li><i class="s${i}">${esc([...x.name][0] ?? '?')}</i><span><b>${esc(x.name)}</b>${tag ? `<small>${tag}</small>` : ''}</span>${x.pid === me ? '<button id="rename">Đổi tên</button>' : ''}${host && x === lastBot ? '<button id="nobot">Bớt</button>' : ''}</li>`;
     }).join('');
     panel.innerHTML = `<div class="card wide room"><div class="cols"><section><h2>Phòng chờ</h2><p class="tight">Mã phòng, đọc cho bạn bè nhập:</p><div class="bigcode">${room}</div>
       <button class="teal full" id="copy">Chép link mời</button>
@@ -247,7 +252,7 @@ function ui() {
       <section><h3>Người chơi ${n}/5</h3><ul class="seats">${seats}</ul>
       ${host ? `<button class="main full" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button><p class="tight note">${n < 2 ? 'Cần ít nhất 2 người. Rủ thêm bạn hoặc thêm máy.' : 'Bấm Chơi là bốc thăm ai làm bảo vệ rồi vào siêu thị.'}</p>` : '<p class="wait">Chờ chủ phòng bấm Chơi…</p>'}</section></div></div>`;
     $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { $('status').textContent = 'Link mời: ' + u; } };
-    $('how2').onclick = () => show('how'); $('set2').onclick = () => show('set'); $('out2').onclick = leave;
+    $('rename').onclick = () => show('name'); $('how2').onclick = () => show('how'); $('set2').onclick = () => show('set'); $('out2').onclick = leave;
     if (host) {
       $('vis1').onclick = () => link!.json({ t: 'pub', on: true }); $('vis0').onclick = () => link!.json({ t: 'pub', on: false });
       if ($('bot')) $('bot').onclick = () => link!.json({ t: 'bot' });

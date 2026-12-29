@@ -36,7 +36,7 @@ export type ServerMsg =
   | { t: 'error'; text: string };
 export type ClientMsg =
   | { t: 'hello'; name: string; token?: string; pub?: boolean; make?: boolean }
-  | { t: 'start' } | { t: 'bot' } | { t: 'nobot' } | { t: 'lobby' } | { t: 'pick'; n: number } | { t: 'pub'; on: boolean };
+  | { t: 'start' } | { t: 'bot' } | { t: 'nobot' } | { t: 'lobby' } | { t: 'pick'; n: number } | { t: 'pub'; on: boolean } | { t: 'name'; name: string };
 /** A line on the list of public rooms. */
 export interface RoomInfo { code: string; host: string; players: number; max: number; playing: boolean }
 

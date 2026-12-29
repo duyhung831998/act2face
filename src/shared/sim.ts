@@ -119,6 +119,11 @@ export class Sim {
       if (p?.caught && !p.late && this.phase === PHASE.PLAY && this.chosen < 0 && (m.n === 0 || m.n === 1) && this.options.length === 2) { this.chosen = m.n; this.sendPick(); }
       return;
     }
+    if (m.t === 'name') { // your own name, and only in the waiting room
+      const p = this.players.find((q) => q.pid === pid), name = cleanName(m.name);
+      if (p && name && name !== p.name && this.phase === PHASE.LOBBY) { p.name = name; this.sendState(); }
+      return;
+    }
     if (this.host?.pid !== pid) return;
     if (m.t === 'pub') { if (this.pub !== (m.on === true)) { this.pub = m.on === true; this.sendState(); } }
     else if (m.t === 'bot' && this.phase === PHASE.LOBBY && this.players.length < RULES.maxPlayers) {

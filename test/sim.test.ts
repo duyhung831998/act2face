@@ -247,6 +247,14 @@ test('the waiting room has no characters, also after a game', () => {
   sim.message(a, { t: 'start' }); assert.equal(sim.phase, PHASE.PREP); assert.ok(sim.players.every((p) => p.ent));
 });
 
+test('everyone can rename themselves in the waiting room, not during a round', () => {
+  const { sim, msgs } = room(), a = sim.join('A'), b = sim.join('B'), name = (pid: number) => sim.players.find((p) => p.pid === pid)!.name;
+  sim.message(b, { t: 'name', name: '  <Tèo>  ' }); assert.equal(name(b), 'Tèo'); assert.equal(name(a), 'A');
+  const st = msgs.findLast((x) => x.pid === a && x.m.t === 'state')!.m; assert.ok(st.t === 'state' && st.players.some((p) => p.name === 'Tèo'));
+  sim.message(b, { t: 'name', name: '   ' }); assert.equal(name(b), 'Tèo');
+  sim.message(a, { t: 'start' }); sim.message(b, { t: 'name', name: 'Khác' }); assert.equal(name(b), 'Tèo');
+});
+
 test('who guards first is drawn at random, and everyone gets one turn', () => {
   const first = new Map<number, number>();
   for (let seed = 1; seed <= 200; seed++) {

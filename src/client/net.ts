@@ -14,13 +14,13 @@ function delayed(lag: number, jitter: number) {
   };
 }
 /** pub is set by whoever opens the room; taken() is called if that code is already in use. */
-export function online(room: string, name: string, h: Handlers, lag: number, jitter: number, pub?: boolean, taken?: () => void): Link {
+export function online(room: string, name: () => string, h: Handlers, lag: number, jitter: number, pub?: boolean, taken?: () => void): Link {
   const inn = delayed(lag / 2, jitter), out = delayed(lag / 2, jitter), key = 'ke-pha-hoai:' + room;
   let ws: WebSocket, dead = false, tries = 0, inside = false;
   const open = () => {
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${room}`);
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { tries = 0; h.status(''); ws.send(JSON.stringify({ t: 'hello', name, token: sessionStorage.getItem(key) ?? undefined, pub, make: pub !== undefined && !inside })); };
+    ws.onopen = () => { tries = 0; h.status(''); ws.send(JSON.stringify({ t: 'hello', name: name(), token: sessionStorage.getItem(key) ?? undefined, pub, make: pub !== undefined && !inside })); };
     ws.onmessage = (e) => inn(() => {
       if (typeof e.data !== 'string') return h.snap(decodeSnap(e.data));
       const m = JSON.parse(e.data) as ServerMsg;
