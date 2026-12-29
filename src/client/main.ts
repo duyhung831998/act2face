@@ -10,7 +10,7 @@ import { Sample } from './sample.ts';
 import { Fx as Dust } from './fx.ts';
 import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
-import { announce, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
+import { announce, chatter, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
 import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
 import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
 import { RIM, RIM_AT, type Rims } from './outline.ts';
@@ -131,7 +131,7 @@ let myName = store.get('ten') ?? '', overlay = '';
 const newCode = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 let listT = 0;
 function menu() {
-  state = null; $('hud').hidden = true; $('cover').hidden = true; endDraw(); play('shop');
+  state = null; $('hud').hidden = true; $('cover').hidden = true; endDraw(); play('lobby'); chatter(false);
   const asked = (q.get('room') ?? '').toUpperCase();
   const solos = `<p class="tight">Tập một mình với máy:</p><div class="row"><button class="teal" id="sa">Làm kẻ phá hoại</button><button class="blue" id="sg">Làm bảo vệ</button></div>
     <div class="row gap"><button id="how">Cách chơi</button><button id="set">Cài đặt</button></div>`;
@@ -412,13 +412,13 @@ function hud(now: number) {
   put('quota', ph === PHASE.PREP ? 'Hóa trang' : ph === PHASE.ESCAPE ? (g ? `Chặn cửa ra! Còn ${s.whistles} còi` : 'Ra cửa đi, đừng chạy!') : `<span>${g ? 'Bị phá' : 'Việc xấu'}</span><span class="pips">${pips}</span><span>${s.whistles} còi</span>`);
   let h = ''; const bar = s.progress > 0 ? `<div class="bar"><i style="width:${s.progress * 100}%"></i></div>` : '', chip = (x: string) => `<span class="p">${x}</span>`;
   if (live && self && !g) {
-    const o = s.target, carry = !!(pred.body?.load), belly = pred.body?.load === 1;
+    const o = s.target, belly = pred.body?.load === 1;
     if (pred.body?.load === 2) h = `${chip(`Đưa tới ${DROPS[world.mannequin.to]?.name ?? ''}`)}<br>${chip(`${k('E')} Thả ma nơ canh xuống`)}`;
     else if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}${o === PROMPT.STATION + ST.MANNEQUIN ? ` tới ${DROPS[world.mannequin.to]?.name ?? ''} (+3 điểm mỗi người, tính 2 việc)` : ''}`) + bar;
     else if (o === PROMPT.PARTNER) h = chip('Cần thêm một người khiêng. Giữ E và chờ đồng đội!');
     else if (o === PROMPT.DROP) h = chip(`${k('E')} Giữ để nhét gà vào tủ`) + bar;
     else if (o === PROMPT.DOOR) h = chip(`${k('E')} Chui qua cửa kho`); else if (o === PROMPT.DRESS) h = chip(`${k('E')} Thay đồ khác`);
-    else if (carry) h = belly ? chip('Mang gà tới tủ gửi đồ. Đi bộ thôi!') : chip('Khiêng tới quầy thu ngân, đừng đi xa nhau quá');
+    else if (belly) h = chip('Mang gà tới tủ gửi đồ. Đi bộ thôi!');
     if (s.pass) h += `<br>${chip(`${k('Q')} ${s.pass === 1 ? 'Dúi con gà cho người này' : 'Lấy con gà'}`)}`;
   } else if (live && self && g) {
     if (watching()) h = chip(`${k('E')} đổi camera, ${k('WASD')} rời bàn`); else if (s.target === PROMPT.DESK) h = chip(`${k('E')} Xem camera an ninh`);
@@ -435,7 +435,7 @@ function hud(now: number) {
     if (zip > 0 && !it) { const z = $('item').querySelector<HTMLElement>('.zip'); if (z) z.style.width = `${zip * 130}px`; } }
   // loudspeaker
   const ev = s.ev && live ? EVENTS[s.ev] : null; $('event').hidden = !ev;
-  if (ev) { put('event', `<b>${ev.name}</b><span>${s.evWarn ? 'Chuẩn bị…' : g ? 'Xem ai làm khác đám đông' : ev.actor}</span><div class="bar"><i></i></div>`); ($('event').querySelector('.bar i') as HTMLElement).style.width = `${s.evWarn ? 100 : Math.min(100, (s.evT / evTotal) * 100)}%`; }
+  if (ev) { put('event', `<b>${ev.name}</b><span>${s.evWarn ? 'Chuẩn bị…' : g ? 'Khách máy làm theo hết. Ai làm khác là người thật!' : ev.actor}</span><div class="bar"><i></i></div>`); ($('event').querySelector('.bar i') as HTMLElement).style.width = `${s.evWarn ? 100 : Math.min(100, (s.evT / evTotal) * 100)}%`; }
   $('event').classList.toggle('warn', s.evWarn);
   // answer, quick!
   $('qte').hidden = !s.key || g; if (s.key && !g) { if (s.key !== lastKey) sfx.prompt(); const kind = self && modes.get(selfId) === MODE.ASKED ? `để ${KEYNAME[s.key]}` : s.ev === EV.DANCE ? 'để nhảy theo' : 'để tạo dáng'; put('qte', `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="c" cx="60" cy="60" r="52" pathLength="100"/></svg><b>${s.key}</b><span>${kind}</span>`); ($('qte').querySelector('.c') as SVGElement).style.strokeDashoffset = String(100 - s.keyT * 100); }
@@ -525,7 +525,7 @@ export function frame(nowMs: number, draw = true) {
   const s = snap, guardsA = [...actors.values()].filter((a) => a.guard).sort((a, b) => Math.hypot(a.x - focus.x, a.z - focus.z) - Math.hypot(b.x - focus.x, b.z - focus.z)), guardA = guardsA[0] ?? null;
   const star = s?.ev === EV.STAR ? [...actors.entries()].find(([id]) => (flags.get(id) ?? 0) & 4)?.[1] ?? null : null;
   const ctx: Ctx = { dt, now, done: s && state && (live || ph === PHASE.REVEAL) ? s.done : 0, playing: live, escape: ph === PHASE.ESCAPE || ph === PHASE.REVEAL && !!s && s.done > 0 && result?.winner === 'actors', ev: live && s ? s.ev : 0, evWarn: !!s?.evWarn, sale: live && s?.ev === EV.SALE ? sale : null, star, guard: guardA, guards: guardsA, actors, modes, watched: !!s?.watched, focus, overview };
-  { const a = guardsA.find((q) => q.anim.lamp > 0.3 && q.rig), g = a ? { hand: a.rig!.hand[1], yaw: a.yaw } : null; things.update(dt, now, !!mine()?.guard, live && !cctv ? g : null, live && self && !cctv && pred.body && !pred.body.item && pred.body.load !== 2 && pred.body.mode !== MODE.BOX ? things.near(self.x, self.z, !!mine()?.guard, 2.4) : null); }
+  { const a = guardsA.find((q) => q.anim.lamp > 0.3 && q.rig), g = a ? { hand: a.rig!.hand[1], yaw: a.yaw } : null; things.update(dt, now, !!mine()?.guard, live && !cctv ? g : null, live && self && !cctv && pred.body && !pred.body.item && pred.body.load !== 2 && pred.body.mode !== MODE.BOX ? things.near(self.x, self.z, !!mine()?.guard, 2.4) : null, eye); }
 
   world.update(ctx);
   world.outline(dt, now, rims(self && live && !cctv ? self : null)); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z); } }
@@ -538,7 +538,7 @@ export function frame(nowMs: number, draw = true) {
   }
   if (now - workT > 0.36) { workT = now; for (const [id, m] of modes) if (isWork(m)) { const a = actors.get(id); if (a) sfx.work(m - MODE.GRAB, a.x, a.z); } }
   if (now > chatT && actors.size) { chatT = now + 0.7 + Math.random() * 1.8; const l = [...actors.entries()].filter(([, a]) => Math.hypot(a.x - focus.x, a.z - focus.z) < 6 && !a.guard); if (l.length) { const [id, a] = l[Math.floor(Math.random() * l.length)]; sfx.mumble(a.x, a.z, id); } }
-  play(ph === PHASE.ESCAPE ? 'chase' : s && (s.done >> ST.MUSIC) & 1 && (live || ph === PHASE.REVEAL) ? 'party' : s && s.ev === EV.DARK && !s.evWarn && live ? 'off' : 'shop');
+  play(ph === PHASE.ESCAPE ? 'chase' : s && (s.done >> ST.MUSIC) & 1 && (live || ph === PHASE.REVEAL) ? 'party' : s && s.ev === EV.DARK && !s.evWarn && live ? 'off' : ph === PHASE.LOBBY ? 'lobby' : 'shop'); chatter(ph !== PHASE.LOBBY && ph !== PHASE.FINAL && !!s);
 
   // labels, markers, HUD
   const used = new Set<string>(), p = mine();

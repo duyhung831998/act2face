@@ -62,7 +62,7 @@ export class Sim {
   turn = 0; // how far down the order guard duty has got
   alarms: { station: number; at: number; x: number; z: number }[] = [];
   things: Thing[] = []; peels: (Thing & { by: number; until: number })[] = []; restock: number[] = []; nextThing = 1; errand = 0;
-  event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null as Ent | null, serial: 0 };
+  event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null as Ent | null, serial: 0, key: 0, told: new Set<number>() };
   nextEvent = 0;
   bag: number[] = [];
   options: number[] = [];
@@ -190,7 +190,7 @@ export class Sim {
   private resetWorld() {
     this.ents = []; this.taken.clear(); this.pending = []; this.done = 0; this.work.fill(0); this.chicken = 0; this.alarms = [];
     this.mannequin = { to: Math.floor(this.rng() * DROPS.length), s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME }; this.calm = 5;
-    this.event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null, serial: this.event.serial + 1 };
+    this.event = { id: 0, warn: false, t: 0, x: 0, z: 0, step: -1, sale: 0, star: null, serial: this.event.serial + 1, key: 0, told: new Set() };
     this.options = []; this.chosen = -1; this.nextEvent = RULES.firstEvent;
     this.things = []; this.peels = []; this.restock = STOCK.map((s) => this.tickNo + (RULES.prep + s.first) * 30); this.errand = this.tickNo + (RULES.prep + 6) * 30;
   }
@@ -545,7 +545,7 @@ export class Sim {
   }
   /** What a computer-run shopper does with things. Null: nothing, carry on. */
   private fiddle(e: Ent, p?: Player): Input | null {
-    if (!this.live || isFrozen(e.mode)) return null;
+    if (!this.live || isFrozen(e.mode) || (this.event.id && !p)) return null; // when the loudspeaker calls, every shopper drops what they are doing
     const r = this.rng, g = this.guardBy(e), gd = g?.ent ? dist(g.ent, e) : 99;
     if (e.mode === MODE.BOX) return this.phase === PHASE.ESCAPE || r() < 1 / 420 ? pose(ACT.USE) : IDLE_INPUT;
     if (e.load === 2 || e.prompt || isWork(e.mode) || p?.helps) return null;
@@ -648,7 +648,7 @@ export class Sim {
     const q = e.prompt!, n = inp.act - ACT.REPLY;
     q.t -= DT;
     let answer = 0;
-    if (q.reply >= 0) { if (q.t <= q.reply) answer = this.rng() < RULES.npcFlub ? -1 : q.key; }
+    if (q.reply >= 0) { if (q.t <= q.reply) answer = (p || q.kind === 'ask') && this.rng() < RULES.npcFlub ? -1 : q.key; } // at events shoppers never slip up
     else if (n >= 1 && n <= 4) answer = n === q.key ? q.key : -1;
     if (!answer && q.t <= 0) answer = q.kind === 'dance' ? 9 : -1; // sitting a step out is only suspicious
     if (!answer) return;
@@ -729,10 +729,13 @@ export class Sim {
       return;
     }
     ev.t -= DT;
+    this.rouse();
     if (ev.warn) { if (ev.t <= 0) { ev.warn = false; ev.t = EVENTS[ev.id].seconds; ev.step = -1; } return; }
     if (ev.id === EV.DANCE) {
       const s = Math.floor((EVENTS[1].seconds - ev.t) / 1.6);
-      if (s !== ev.step && s < 4) { ev.step = s; const key = 1 + Math.floor(this.rng() * 4); for (const e of this.ents) if (!e.guard && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.goneT) e.prompt = { key, t: 1.15, len: 1.15, kind: 'dance', reply: this.replyAt(this.owner(e)) }; }
+      if (s !== ev.step && s < 4) { ev.step = s; ev.key = 1 + Math.floor(this.rng() * 4); ev.told.clear(); }
+      const left = Math.min(1.15, (ev.step + 1) * 1.6 - (EVENTS[1].seconds - ev.t) - 0.1);
+      for (const e of this.ents) if (!e.guard && !ev.told.has(e.id) && left > 0.3 && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.goneT) { ev.told.add(e.id); const p = this.owner(e); e.prompt = { key: ev.key, t: left, len: 1.15, kind: 'dance', reply: p?.online ? -1 : left * (0.2 + this.rng() * 0.6) }; } // whoever was still getting up joins in late
     } else if (ev.id === EV.STAR) {
       const el = EVENTS[6].seconds - ev.t, s = Math.floor((el - 3.4) / 2.3), star = ev.star;
       if (star && this.ents.includes(star)) {
@@ -756,12 +759,19 @@ export class Sim {
     }
     this.all({ t: 'event', id, at: ev.sale, x: ev.x, z: ev.z });
   }
+  /** Shoppers leave off whatever would keep them out of an event, such as sitting in a carton. */
+  private rouse() {
+    const held = [MODE.FALL, MODE.CAUGHT, MODE.ASKED, MODE.ANGRY, MODE.SCOLDED, MODE.PUSH, MODE.DOOR] as number[], again = (m: number) => m >= MODE.WAVE && m <= MODE.FLUB;
+    for (const e of this.ents) if (!e.pid && (e.mode === MODE.BOX || (isFrozen(e.mode) && !held.includes(e.mode) && !again(e.mode)))) {
+      if (e.mode === MODE.BOX) this.all({ t: 'fx', kind: 'unbox', x: e.x, z: e.z, b: e.id }); setMode(e, MODE.FREE);
+    }
+  }
   /** What an ordinary shopper does, loudspeaker included. */
   private npc(e: Ent): Input {
     const ev = this.event, r = this.rng, br = e.brain;
     if (isFrozen(e.mode)) return IDLE_INPUT;
     const g = this.guards.find((p) => p.ent?.sticker && dist(e, p.ent) < 1.15)?.ent;
-    if (g?.sticker && this.live && g.mode !== MODE.FALL && dist(e, g) < 1.15 && r() < 0.035) { // well, the sign says so
+    if (g?.sticker && this.live && !ev.id && g.mode !== MODE.FALL && dist(e, g) < 1.15 && r() < 0.035) { // well, the sign says so
       const a = Math.atan2(g.x - e.x, g.z - e.z);
       return Math.abs(wrap(a - e.yaw)) < 0.7 ? aim(0, 0, 0, ACT.PUSH) : aim(Math.sin(a), Math.cos(a), 0);
     }
@@ -772,38 +782,41 @@ export class Sim {
     }
     if (br.arrived && br.wait === 45 && dist(e, FITTING) < 0.7 && r() < 0.6 && !this.ents.some((n) => n.dress)) { this.changeClothes(e); return IDLE_INPUT; }
     if (!ev.id || this.phase !== PHASE.PLAY) return shopper(br, e, this.taken, r);
-    const go = (to: Spot, run: boolean) => { br.go(e, to, run); br.duty = ev.serial; };
+    // everybody does as the loudspeaker says, so whoever does not is a person
+    const go = (to: Spot, run: boolean) => { br.go(e, to, run); br.duty = ev.serial; br.leaving = false; };
+    const lost = br.duty !== ev.serial || (br.arrived && !br.goal); // no plan yet, or wedged on the way
     if (ev.id === EV.QUEUE) {
-      if (br.duty !== ev.serial) {
+      if (lost) {
         const used = new Set(this.ents.filter((n) => n !== e && n.brain.duty === ev.serial && n.brain.goal).map((n) => n.brain.spot));
-        let best = -1, bd = 1e9;
+        let best = 0, bd = 1e9;
         QUEUE.forEach((q, i) => { const d = dist(q, e) + i * 0.02; if (!used.has(1000 + i) && d < bd) { bd = d; best = i; } });
-        this.taken.delete(br.spot); br.spot = 1000 + best; go(QUEUE[best], bd > 13);
+        this.taken.delete(br.spot); br.spot = 1000 + best; go(QUEUE[best], bd > 9);
       }
       const i = br.follow(e); return br.arrived ? IDLE_INPUT : i;
     }
     if (ev.id === EV.SALE) {
-      if (br.duty !== ev.serial) {
-        if (r() < 0.3) { br.duty = ev.serial; br.leaving = false; br.wait = 0; } else go({ ...pick(SALES[ev.sale].spots, r) }, true);
-        if (br.duty && !br.path.length) return shopper(br, e, this.taken, r);
-      }
-      if (br.run && br.goal && !br.arrived) return br.follow(e);
-      return r() < 0.01 ? pose(1) : br.goal && br.arrived ? IDLE_INPUT : shopper(br, e, this.taken, r);
+      if (lost) go({ ...pick(SALES[ev.sale].spots, r) }, true);
+      const i = br.follow(e); return br.arrived ? (r() < 0.01 ? pose(1) : IDLE_INPUT) : i;
     }
     if (ev.id === EV.STAR && ev.star && e !== ev.star) {
-      if (br.duty !== ev.serial) {
-        if (dist(e, ev.star) > 12) return shopper(br, e, this.taken, r);
-        const a = r() * 6.283, d = 1.7 + r() * 1.3, to = { x: ev.star.x + Math.sin(a) * d, z: ev.star.z + Math.cos(a) * d, yaw: wrap(a + Math.PI) };
-        collide(to); go(to, dist(e, ev.star) > 5);
+      const star = ev.star;
+      if (br.duty !== ev.serial || (br.arrived && dist(e, star) > (ev.t < 3 ? 6 : 5))) { // round the star, wherever they have wandered off to
+        let to = { x: star.x, z: star.z, yaw: 0 };
+        for (let n = 0; n < 14; n++) {
+          const a = r() * 6.283, d = 1.7 + r() * 2.6; to = { x: star.x + Math.sin(a) * d, z: star.z + Math.cos(a) * d, yaw: wrap(a + Math.PI) };
+          if (free(to.x, to.z) && lineClear(to.x, to.z, star.x, star.z, 0.02) && !this.ents.some((o) => o !== e && o.brain.duty === ev.serial && o.brain.goal && dist(o.brain.goal, to) < 0.6)) break;
+        }
+        collide(to); go(to, dist(e, star) > 3.5);
       }
+      if (!br.arrived && !ev.warn && dist(e, star) < (ev.t < 3 ? 6 : ev.t < 5 ? 3.4 : 0)) { br.path = []; br.goal = null; br.arrived = true; } // near enough: phones out
       const i = br.follow(e); if (!br.arrived) return i;
-      if (e.mode !== MODE.PHOTO) { e.yaw = wrap(e.yaw + wrap(Math.atan2(ev.star.x - e.x, ev.star.z - e.z) - e.yaw) * 0.2); if (r() < 0.05) e.mode = MODE.PHOTO; }
+      if (e.mode !== MODE.PHOTO) { e.yaw = wrap(e.yaw + wrap(Math.atan2(star.x - e.x, star.z - e.z) - e.yaw) * 0.2); if (r() < 0.08 || ev.t < 2) e.mode = MODE.PHOTO; }
       return IDLE_INPUT;
     }
+    if (ev.id === EV.STAR && e === ev.star) return IDLE_INPUT; // basking in it
     if (ev.warn) return shopper(br, e, this.taken, r);
     // dance, freeze, blackout, or being the star: stand where you are
     if (ev.id === EV.FREEZE && e.mode !== MODE.STATUE && EVENTS[2].seconds - ev.t > 0.12 + (e.id % 5) * 0.06) {
-      if (e.id % 11 === ev.serial % 11 && r() < 0.012) { setMode(e, MODE.FLUB); return IDLE_INPUT; } // somebody always wobbles
       e.mode = MODE.STATUE;
     }
     if (ev.id === EV.DARK && r() < 1 / 60) return pose(r() < 0.5 ? 3 : 4);

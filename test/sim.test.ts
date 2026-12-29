@@ -212,6 +212,28 @@ test('every loudspeaker event runs its course and hands the shop back', () => {
   }
 });
 
+test('at every event each and every computer shopper joins in', () => {
+  for (const seed of [3, 14, 25, 36, 47, 58, 69]) for (const id of [EV.DANCE, EV.FREEZE, EV.QUEUE, EV.SALE, EV.DARK, EV.STAR]) {
+    const { sim } = started(5, seed * 10 + id); run(sim, 30 * 12); // let them scatter, pick things up and hide in cartons
+    sim.players.forEach((p) => { if (p.ent) p.ent.goneT = 0; }); sim.nextEvent = 1e9; const npcs = sim.ents.filter((e) => !e.pid), say = (e: E) => `event ${id} seed ${seed}: shopper ${e.id} mode ${e.mode} at ${e.x.toFixed(1)},${e.z.toFixed(1)}`;
+    sim.beginEvent(id); const total = { [EV.DANCE]: 6.4, [EV.FREEZE]: 4, [EV.QUEUE]: 13, [EV.SALE]: 12, [EV.DARK]: 9, [EV.STAR]: 11 }[id]!, danced = new Map(npcs.map((e) => [e, new Set<number>()]));
+    run(sim, 91); assert.equal(sim.event.warn, false);
+    while (sim.event.id === id && sim.event.t > 0.2) {
+      sim.tick(); const el = total - sim.event.t, star = sim.event.star;
+      for (const e of npcs) {
+        assert.notEqual(e.mode, MODE.FLUB, say(e)); assert.notEqual(e.mode, MODE.BOX, say(e));
+        if (id === EV.DANCE && e.mode >= MODE.STEP1 && e.mode < MODE.STEP1 + 4) danced.get(e)!.add(sim.event.step);
+        if (id === EV.FREEZE && el > 0.5) assert.ok(e.mode === MODE.STATUE && Math.hypot(e.vx, e.vz) < 0.2, say(e));
+        if (id === EV.DARK && el > 0.6) assert.ok(Math.hypot(e.vx, e.vz) < 0.4, say(e));
+        if (id === EV.QUEUE && el > 11) assert.ok(QUEUE.some((q) => Math.hypot(q.x - e.x, q.z - e.z) < 0.9), say(e));
+        if (id === EV.SALE && el > 10) assert.ok(Math.hypot(sim.event.x - e.x, sim.event.z - e.z) < 6.5, say(e));
+        if (id === EV.STAR && el > 9.5 && e !== star) assert.ok(e.mode === MODE.PHOTO && Math.hypot(star!.x - e.x, star!.z - e.z) < 6.5, say(e) + ` star ${star!.x.toFixed(1)},${star!.z.toFixed(1)}`);
+      }
+    }
+    if (id === EV.DANCE) for (const [e, s] of danced) assert.equal(s.size, 4, say(e) + ` danced ${[...s]}`);
+  }
+});
+
 test('people already caught choose the next event', () => {
   const { sim, actors, snaps } = started(); const a = actors[0];
   a.caught = true; sim.nextEvent = 1; sim.message(actors[1].pid, { t: 'pick', n: 1 }); assert.equal(sim.chosen, -1);

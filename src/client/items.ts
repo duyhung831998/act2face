@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { BOXES, CARTON } from '../shared/map.ts';
 import { forGuard, ITEM } from '../shared/motion.ts';
-import { BLUE, GOLD, rimGeometry, rimMaterial, triangles } from './outline.ts';
+import { BLUE, rimGeometry, rimMaterial, triangles } from './outline.ts';
 import type { Thing } from '../shared/protocol.ts';
 
 export const ITEMS: Record<number, { name: string; tip: string; icon: string }> = {
@@ -53,7 +53,7 @@ const pop = (x: number) => { x = min(1, max(0, x)); return 1 + 2.7 * (x - 1) ** 
 interface Shown { t: Thing; at: number; gone: number }
 export class Things {
   private set: Record<number, THREE.InstancedMesh> = {}; private stand: THREE.InstancedMesh; private halo: THREE.InstancedMesh; private floor: THREE.InstancedMesh; private beam: THREE.Group;
-  private rim: Record<number, { mesh: THREE.Mesh; fat: { value: number } }> = {}; private rimK = 0; private rimId = 0;
+  private rim: Record<number, { mesh: THREE.InstancedMesh; fat: THREE.InstancedBufferAttribute }> = {}; private rimK = new Map<number, number>();
   private things = new Map<number, Shown>(); private peels = new Map<number, Shown>(); private flying: { x: number; z: number; t: number; a: number }[] = []; private glow = 0;
   private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private E = new THREE.Euler(); private V = new THREE.Vector3(); private S = new THREE.Vector3();
   constructor(scene: THREE.Object3D, porthole: <T extends THREE.Material>(m: T) => T) {
@@ -63,12 +63,12 @@ export class Things {
     this.stand = inst(new THREE.CylinderGeometry(0.25, 0.29, 0.1, 28).translate(0, 0.05, 0), porthole(new THREE.MeshStandardMaterial({ roughness: 0.45 })), 16);
     this.halo = inst(new THREE.RingGeometry(0.31, 0.37, 36).rotateX(-PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false }), 16, false);
     { const still = BOXES.filter((b) => b.kind === 'carton'), m = inst(cartonGeo(), mat, still.length); still.forEach((b, i) => m.setMatrixAt(i, this.M.compose(this.V.set((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2), this.Q.setFromEuler(this.E.set(0, (i % 4) * (PI / 2), 0)), this.S.setScalar(1)))); m.count = still.length; }
-    for (const k of Object.keys(this.set).map(Number)) { const { m, fat } = rimMaterial(forGuard(k) ? BLUE : GOLD), mesh = new THREE.Mesh(rimGeometry(triangles([new THREE.Mesh(this.set[k].geometry)])), m); mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.visible = false; scene.add(mesh); this.rim[k] = { mesh, fat }; }
+    for (const k of Object.keys(this.set).map(Number)) { const g = rimGeometry(triangles([new THREE.Mesh(this.set[k].geometry)])), fat = new THREE.InstancedBufferAttribute(new Float32Array(8), 1).setUsage(THREE.DynamicDrawUsage); g.setAttribute('aFat', fat); this.rim[k] = { mesh: inst(g, rimMaterial(BLUE, true).m, 8, false), fat }; }
     this.beam = new THREE.Group(); this.beam.visible = false; scene.add(this.beam);
     const light = (o: number) => new THREE.MeshBasicMaterial({ color: '#8a45ff', transparent: true, opacity: o, depthWrite: false, side: THREE.DoubleSide });
     this.beam.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 1.5, 5, 28, 1, true).translate(0, -2.5, 0).rotateX(-PI / 2), light(0.13)), new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.8, 5, 24, 1, true).translate(0, -2.5, 0).rotateX(-PI / 2), light(0.13)));
   }
-  reset() { this.things.clear(); this.peels.clear(); this.flying.length = 0; this.glow = 0; }
+  reset() { this.things.clear(); this.peels.clear(); this.flying.length = 0; this.rimK.clear(); this.glow = 0; }
   sync(things: Thing[], peels: Thing[], now: number) {
     const put = (m: Map<number, Shown>, l: Thing[]) => { for (const t of l) if (!m.has(t.id)) m.set(t.id, { t, at: now, gone: 0 }); for (const [id, s] of m) if (!s.gone && !l.some((t) => t.id === id)) s.gone = now; };
     put(this.things, things); put(this.peels, peels);
@@ -77,23 +77,26 @@ export class Things {
   slip(id: number, x: number, z: number) { this.peels.delete(id); this.flying.push({ x, z, t: 0, a: Math.random() * 6.28 }); }
   /** The nearest thing this side may take. */
   near(x: number, z: number, guard: boolean, range: number): Thing | null { let b: Thing | null = null, bd = range; for (const s of this.things.values()) { const d = Math.hypot(s.t.x - x, s.t.z - z); if (!s.gone && forGuard(s.t.k) === guard && d < bd) { bd = d; b = s.t; } } return b; }
-  update(dt: number, now: number, guardView: boolean, lamp: { hand: THREE.Matrix4; yaw: number } | null, close: Thing | null = null) {
+  update(dt: number, now: number, guardView: boolean, lamp: { hand: THREE.Matrix4; yaw: number } | null, close: Thing | null = null, eye: { x: number; z: number } = { x: 0, z: 0 }) {
     const { M, Q, E, V, S } = this; for (const k in this.set) this.set[k].count = 0; let n = 0, f = 0;
-    if (close && close.id !== this.rimId && this.rimK < 0.08) this.rimId = close.id; // the rim lets go of one thing before it takes the next
-    this.rimK += ((close && close.id === this.rimId ? 1 : 0) - this.rimK) * (1 - Math.exp(-dt * 13)); for (const k in this.rim) this.rim[k].mesh.visible = false;
+    for (const k in this.rim) this.rim[k].mesh.count = 0;
     for (const [id, s] of this.things) {
-      const out = s.gone ? (now - s.gone) / 0.22 : 0; if (out >= 1) { this.things.delete(id); continue; }
+      const out = s.gone ? (now - s.gone) / 0.22 : 0; if (out >= 1) { this.things.delete(id); this.rimK.delete(id); continue; }
       const m = this.set[s.t.k], mine = forGuard(s.t.k) === guardView, k = pop((now - s.at) / 0.45) * (1 - out * out), b = now * 1.6 + id * 1.7, y = 0.46 + 0.05 * sin(b * 1.4) + out * 0.5;
       m.setMatrixAt(m.count++, M.compose(V.set(s.t.x, y, s.t.z), Q.setFromEuler(E.set(s.t.k === ITEM.LAMP ? -0.35 : 0.18, b, 0)), S.setScalar(max(0.001, k))));
-      if (id === this.rimId && this.rimK > 0.03) { const r = this.rim[s.t.k]; r.mesh.visible = true; r.mesh.matrix.copy(M); r.mesh.matrixWorldNeedsUpdate = true; r.fat.value = this.rimK * (0.034 + 0.008 * sin(now * 5.5)); }
+      if (mine) { // always rimmed for the side that may take it, thicker from afar so it still reads, thickest in reach
+        const r = this.rim[s.t.k], h = (this.rimK.get(id) ?? 0) + ((close?.id === id ? 1 : 0) - (this.rimK.get(id) ?? 0)) * (1 - Math.exp(-dt * 13)); this.rimK.set(id, h);
+        r.fat.setX(r.mesh.count, min(0.075, 0.02 + 0.0042 * Math.hypot(s.t.x - eye.x, s.t.z - eye.z)) * (1 - h) + h * (0.044 + 0.008 * sin(now * 5.5))); r.mesh.setMatrixAt(r.mesh.count++, M);
+      }
       this.stand.setMatrixAt(n, M.compose(V.set(s.t.x, 0, s.t.z), Q.identity(), S.setScalar(max(0.001, pop((now - s.at) / 0.4) * (1 - out))))); this.stand.setColorAt(n, C.set(forGuard(s.t.k) ? '#3f78c9' : '#ffc93c'));
-      this.halo.setMatrixAt(n, M.compose(V.set(s.t.x, 0.015, s.t.z), Q.identity(), S.setScalar(max(0.001, (mine ? 1 + 0.12 * sin(now * 4 + id) : 0.001) * (1 - out))))); this.halo.setColorAt(n++, C.set(guardView ? '#7db4ff' : '#fff1a8'));
+      this.halo.setMatrixAt(n, M.compose(V.set(s.t.x, 0.015, s.t.z), Q.identity(), S.setScalar(max(0.001, (mine ? 1 + 0.12 * sin(now * 4 + id) : 0.001) * (1 - out))))); this.halo.setColorAt(n++, C.set(BLUE));
     }
     for (const [id, s] of this.peels) { const out = s.gone ? (now - s.gone) / 0.3 : 0; if (out >= 1) { this.peels.delete(id); continue; } if (f >= 24) break; const a = (now - s.at) / 0.22, d = max(0, 1 - a); this.floor.setMatrixAt(f++, M.compose(V.set(s.t.x, 0.3 * d * d, s.t.z), Q.setFromEuler(E.set(d * 2, id * 2.1 + d * 3, 0)), S.set(1 - out, (1 - out) * (1 - 0.25 * sin(PI * min(1, max(0, a - 1) * 1.4))), 1 - out))); }
     this.flying = this.flying.filter((p) => (p.t += dt) < 0.9);
     for (const p of this.flying) if (f < 24) this.floor.setMatrixAt(f++, M.compose(V.set(p.x + cos(p.a) * p.t * 1.9, max(0.02, 3.4 * p.t - 5 * p.t * p.t), p.z + sin(p.a) * p.t * 1.9), Q.setFromEuler(E.set(p.t * 13, p.a, p.t * 9)), S.setScalar(p.t > 0.7 ? (0.9 - p.t) / 0.2 : 1)));
     this.floor.count = f; this.stand.count = this.halo.count = n;
-    for (const m of [...Object.values(this.set), this.floor, this.stand, this.halo]) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+    for (const r of Object.values(this.rim)) { r.fat.needsUpdate = true; }
+    for (const m of [...Object.values(this.set), ...Object.values(this.rim).map((r) => r.mesh), this.floor, this.stand, this.halo]) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     this.glow += ((lamp ? 1 : 0) - this.glow) * (1 - Math.exp(-dt * 10)); this.beam.visible = this.glow > 0.02;
     if (lamp) { const e = lamp.hand.elements; this.beam.position.set(e[12] + sin(lamp.yaw) * 0.2, e[13] + 0.03, e[14] + cos(lamp.yaw) * 0.2); this.beam.rotation.set(0.13, lamp.yaw, 0, 'YXZ'); }
     this.beam.scale.set(this.glow, this.glow, this.glow);

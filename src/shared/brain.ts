@@ -34,7 +34,7 @@ export class Brain {
   /** Follow the current path, then turn to face the goal. */
   follow(b: Body): Input {
     if (isFrozen(b.mode)) return IDLE_INPUT;
-    const btn = this.run && !inWet(b) ? BTN_RUN : 0; // regulars know about the wet floor
+    const btn = this.run && !inWet(b) && !inWet({ x: b.x + b.vx * 0.4, z: b.z + b.vz * 0.4 }) ? BTN_RUN : 0; // regulars know about the wet floor
     while (this.path.length) {
       const p = this.path[0], dx = p.x - b.x, dz = p.z - b.z, d = Math.hypot(dx, dz);
       const last = this.path.length === 1;

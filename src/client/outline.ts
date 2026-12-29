@@ -5,9 +5,9 @@ import { CHICKEN_DROP, DESK, DOORS, FITTING, ST, STATIONS } from '../shared/map.
 
 export const GOLD = '#ffd21f', BLUE = '#28b4ff';
 /** The shape again, inside out and a little fatter: only its rim shows round the real thing. */
-export function rimMaterial(color: string) {
+export function rimMaterial(color: string, each = false) { // each: instanced, every copy with its own fatness
   const u = { uFat: { value: 0 } }, m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide, toneMapped: false, fog: false });
-  m.onBeforeCompile = (s) => { s.uniforms.uFat = u.uFat; s.vertexShader = 'uniform float uFat;\n' + s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position + normal * uFat;'); };
+  m.onBeforeCompile = (s) => { s.uniforms.uFat = u.uFat; s.vertexShader = (each ? 'attribute float aFat;\n#define uFat aFat\n' : 'uniform float uFat;\n') + s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position + normal * uFat;'); };
   return { m, fat: u.uFat };
 }
 /** Welds corners together so the fat shape has no gaps at hard edges. */
