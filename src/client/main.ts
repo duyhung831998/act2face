@@ -216,26 +216,44 @@ const KEYS = {
 function ui() {
   if (!state) return;
   const p = mine(), ph = state.phase, live = isLive(ph), playing = ph === PHASE.PREP || live, out = !!(p?.caught || p?.escaped);
-  $('hud').hidden = false;
+  $('hud').hidden = ph === PHASE.LOBBY; // the waiting room is a plain screen, the shop opens when the round starts
   $('cover').hidden = !(ph === PHASE.PREP && p?.guard);
   if (!$('cover').hidden) $('cover').innerHTML = '<div><b>Bạn là bảo vệ</b>Quay mặt đi chờ mọi người trà trộn vào đám khách…</div>';
-  $('role').textContent = ph === PHASE.LOBBY ? (soloMode ? 'Chơi với máy' : `Phòng ${room}`) : `Vòng ${state.round}/${state.rounds}: ${p?.guard ? 'Bảo vệ' : p?.late ? 'Vòng sau bạn vào chơi' : p?.escaped ? 'Đã thoát' : p?.caught ? 'Đã bị tóm' : 'Kẻ phá hoại'}`;
-  $('role').className = p?.guard && ph !== PHASE.LOBBY ? 'guard' : '';
+  $('role').textContent = `Vòng ${state.round}/${state.rounds}: ${p?.guard ? 'Bảo vệ' : p?.late ? 'Vòng sau bạn vào chơi' : p?.escaped ? 'Đã thoát' : p?.caught ? 'Đã bị tóm' : 'Kẻ phá hoại'}`;
+  $('role').className = p?.guard ? 'guard' : '';
   $('top').hidden = !playing; $('mini').hidden = !live && ph !== PHASE.PREP;
-  $('team').innerHTML = ph === PHASE.LOBBY || ph === PHASE.FINAL ? '' : state.players.map((x) => `<li class="${x.late ? '' : x.caught ? 'off' : x.escaped ? 'win' : ''}">${esc(x.name)}${x.guard ? ' (bảo vệ)' : x.late ? ' (đang xem)' : x.escaped ? ' (đã thoát)' : ''}: ${x.score}</li>`).join('');
+  $('team').innerHTML = ph === PHASE.FINAL ? '' : state.players.map((x) => `<li class="${x.late ? '' : x.caught ? 'off' : x.escaped ? 'win' : ''}">${esc(x.name)}${x.guard ? ' (bảo vệ)' : x.late ? ' (đang xem)' : x.escaped ? ' (đã thoát)' : ''}: ${x.score}</li>`).join('');
   $('team').hidden = !$('team').innerHTML;
   $('secret').hidden = !secret || !playing || !!p?.guard; if (secret) $('secret').innerHTML = `<b>${secret.done ? 'Xong! +2' : 'Nhiệm vụ bí mật'}</b>${esc(secret.text)}`; $('secret').className = secret?.done ? 'done' : '';
   $('keys').hidden = ph === PHASE.REVEAL || ph === PHASE.FINAL;
-  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard && ph !== PHASE.LOBBY ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span>`
-    : KEYS.move + (ph === PHASE.LOBBY ? '' : `<span>${k('E')}phá</span><span>${k('Q')}chuyền gà</span>`) + `<span>${k('F')}xô</span>` + KEYS.act + (ph === PHASE.LOBBY ? `<span>${k('5')}nhảy</span>` : '');
-  const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span>${ph === PHASE.LOBBY ? '' : `<b>${x.score}</b>`}</li>`).join('');
+  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span>`
+    : KEYS.move + `<span>${k('E')}phá</span><span>${k('Q')}chuyền gà</span><span>${k('F')}xô</span>` + KEYS.act;
+  const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span><b>${x.score}</b></li>`).join('');
   if (ph === PHASE.LOBBY) {
-    const host = !!p?.host, n = state.players.length;
-    panel.innerHTML = `<div class="card side"><h2>Phòng <span class="code">${room}</span></h2><p>${state.pub ? 'Phòng công khai: ai cũng thấy và vào được.' : 'Phòng riêng tư: chỉ vào bằng mã hoặc link.'} Cần 2 đến 5 người.</p><div class="row"><button class="teal" id="copy">Chép link mời</button>${host ? `<button id="vis">${state.pub ? 'Đổi sang riêng tư' : 'Đổi sang công khai'}</button>` : ''}</div>
-      <ul class="list">${board}</ul>${host ? `<div class="row"><button id="bot" ${n >= 5 ? 'disabled' : ''}>Thêm máy</button><button id="nobot" ${state.players.some((x) => x.bot) ? '' : 'disabled'}>Bớt máy</button></div><div class="row gap"><button class="main" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button></div>` : '<p>Chờ chủ phòng bấm Chơi…</p>'}<div class="row gap"><button id="how2">Cách chơi</button></div></div>`;
+    document.exitPointerLock?.();
+    if (soloMode) { panel.innerHTML = ''; return; } // practice goes straight into the round
+    const host = !!p?.host, n = state.players.length, lastBot = state.players.findLast((x) => x.bot);
+    const seats = Array.from({ length: 5 }, (_, i) => {
+      const x = state!.players[i];
+      if (!x) return `<li class="free"><i></i><span>Chỗ trống</span>${host && i === n ? '<button id="bot">Thêm máy</button>' : ''}</li>`;
+      const tag = [x.pid === me ? 'bạn' : '', x.host ? 'chủ phòng' : '', x.bot ? 'máy' : ''].filter(Boolean).join(', ');
+      return `<li><i class="s${i}">${esc([...x.name][0] ?? '?')}</i><span><b>${esc(x.name)}</b>${tag ? `<small>${tag}</small>` : ''}</span>${host && x === lastBot ? '<button id="nobot">Bớt</button>' : ''}</li>`;
+    }).join('');
+    panel.innerHTML = `<div class="card wide room"><div class="cols"><section><h2>Phòng chờ</h2><p class="tight">Mã phòng, đọc cho bạn bè nhập:</p><div class="bigcode">${room}</div>
+      <button class="teal full" id="copy">Chép link mời</button>
+      ${host ? `<div class="seg"><button id="vis1" class="${state.pub ? 'on' : ''}" aria-pressed="${state.pub}">Công khai</button><button id="vis0" class="${state.pub ? '' : 'on'}" aria-pressed="${!state.pub}">Riêng tư</button></div>` : ''}
+      <p>${state.pub ? 'Phòng công khai: ai cũng thấy và vào được.' : 'Phòng riêng tư: chỉ vào bằng mã hoặc link.'}</p>
+      <div class="row"><button id="how2">Cách chơi</button><button id="set2">Cài đặt</button><button id="out2">Rời phòng</button></div></section>
+      <section><h3>Người chơi ${n}/5</h3><ul class="seats">${seats}</ul>
+      ${host ? `<button class="main full" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button><p class="tight note">${n < 2 ? 'Cần ít nhất 2 người. Rủ thêm bạn hoặc thêm máy.' : 'Bấm Chơi là bốc thăm ai làm bảo vệ rồi vào siêu thị.'}</p>` : '<p class="wait">Chờ chủ phòng bấm Chơi…</p>'}</section></div></div>`;
     $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { $('status').textContent = 'Link mời: ' + u; } };
-    $('how2').onclick = () => show('how');
-    if (host) { $('vis').onclick = () => link!.json({ t: 'pub', on: !state!.pub }); $('bot').onclick = () => link!.json({ t: 'bot' }); $('nobot').onclick = () => link!.json({ t: 'nobot' }); $('start').onclick = () => { unlock(); link!.json({ t: 'start' }); }; }
+    $('how2').onclick = () => show('how'); $('set2').onclick = () => show('set'); $('out2').onclick = leave;
+    if (host) {
+      $('vis1').onclick = () => link!.json({ t: 'pub', on: true }); $('vis0').onclick = () => link!.json({ t: 'pub', on: false });
+      if ($('bot')) $('bot').onclick = () => link!.json({ t: 'bot' });
+      if ($('nobot')) $('nobot').onclick = () => link!.json({ t: 'nobot' });
+      $('start').onclick = () => { unlock(); link!.json({ t: 'start' }); };
+    }
   } else if (ph === PHASE.REVEAL && result) {
     document.exitPointerLock?.();
     panel.innerHTML = `<div class="card side"><h2 class="${result.winner === 'guard' ? 'b' : 't'}">${result.winner === 'guard' ? 'Bảo vệ thắng!' : 'Phe Phá Hoại thắng!'}</h2><p>${esc(result.reason)}.</p>
@@ -254,7 +272,7 @@ function ui() {
 // ---------- controls ----------
 const down = new Set<string>();
 let act = 0, camYaw = Math.PI, camPitch = 0.3, drag = false, tv = 0, follow = -1, camT = 0;
-const canAct = () => link && state && $('draw').hidden && state.phase !== PHASE.FINAL && !overlay;
+const canAct = () => link && state && $('draw').hidden && state.phase !== PHASE.LOBBY && state.phase !== PHASE.FINAL && !overlay;
 const watching = () => amGuard() && pred.body?.mode === MODE.WATCH;
 const spectating = () => !!state && isLive(state.phase) && !!(mine()?.caught || mine()?.escaped);
 addEventListener('keydown', (e) => {
@@ -264,7 +282,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && !e.repeat && state) return show(overlay ? '' : 'how');
   if (e.repeat || !canAct()) return;
   down.add(e.code);
-  const n = Number(/^(?:Digit|Numpad)([1-5])$/.exec(e.code)?.[1] ?? 0), g = amGuard() && state!.phase !== PHASE.LOBBY;
+  const n = Number(/^(?:Digit|Numpad)([1-5])$/.exec(e.code)?.[1] ?? 0), g = amGuard();
   if (n) act = snap?.key && n < 5 ? ACT.REPLY + n : n === 5 ? (isLive(state!.phase) ? 0 : ACT.DANCE) : n;
   if (e.code === 'KeyF') act = ACT.PUSH;
   if (e.code === 'KeyQ' && !g) act = ACT.PASS;
@@ -284,7 +302,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (spectating()) { const l = mates(); follow = follow + 1 >= l.length ? -1 : follow + 1; return; }
   if (watching()) { tv = (tv + 1) % CCTV.length; return; }
   if (document.pointerLockElement === canvas) { if (e.button === 0 && amGuard() && isLive(state?.phase ?? 0)) act = ACT.WHISTLE; return; }
-  if (state) try { (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => { /* not allowed here: dragging still works */ }); } catch { /* same */ }
+  if (canAct()) try { (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => { /* not allowed here: dragging still works */ }); } catch { /* same */ }
 });
 addEventListener('mouseup', () => (drag = false));
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -444,7 +462,7 @@ export function frame(nowMs: number, draw = true) {
   else if (spec || !state || (!self && ph !== PHASE.PREP)) {
     const l = mates(); if (follow >= l.length) follow = -1;
     if (spec && follow >= 0) { const a = actors.get(l[follow].ent)!; chase(a.x, a.z, camYaw, camPitch, 4.4, dt); }
-    else { overview = true; if (!state) { const u = now * 0.05; eye.set(Math.sin(u) * 19, 15.5, Math.cos(u) * 17 + 4); look.set(0, 0, -1); } else { eye.set(SPEC.x - Math.sin(camYaw) * 18, 27, SPEC.z - Math.cos(camYaw) * 18); look.set(0, 0, 0); } fov = 52; }
+    else { overview = true; if (!state || ph === PHASE.LOBBY) { const u = now * 0.05; eye.set(Math.sin(u) * 19, 15.5, Math.cos(u) * 17 + 4); look.set(0, 0, -1); } else { eye.set(SPEC.x - Math.sin(camYaw) * 18, 27, SPEC.z - Math.cos(camYaw) * 18); look.set(0, 0, 0); } fov = 52; }
   } else if (self) {
     chase(self.x, self.z, camYaw, camPitch, 4.4, camCut ? 1 : dt); camCut = false;
     hole.uHole.value.z = innerHeight * ratio * (0.2 + inShelf * 1.6);
@@ -462,7 +480,7 @@ export function frame(nowMs: number, draw = true) {
   for (const [id, a] of cast) { ball.center.set(a.x, 0.8, a.z); if (!frustum.intersectsSphere(ball)) continue; if (Math.hypot(a.x - eye.x, a.z - eye.z) < 0.95 && eye.y < 2) continue; // somebody is standing in the lens
      crowd.draw(a); shown++; }
   crowd.flush();
-  ring.visible = !!self && !replay && !cctv && (live || ph === PHASE.PREP || ph === PHASE.LOBBY); if (self) { ring.position.x = self.x; ring.position.z = self.z; }
+  ring.visible = !!self && !replay && !cctv && (live || ph === PHASE.PREP); if (self) { ring.position.x = self.x; ring.position.z = self.z; }
 
   const s = snap, guardA = [...actors.values()].find((a) => a.guard) ?? null;
   const star = s?.ev === EV.STAR ? [...actors.entries()].find(([id]) => (flags.get(id) ?? 0) & 4)?.[1] ?? null : null;

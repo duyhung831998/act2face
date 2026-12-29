@@ -213,8 +213,7 @@ test('people already caught choose the next event', () => {
 });
 
 test('push knocks the person in front down', () => {
-  const { sim } = room(); const p = sim.join('A'), q = sim.join('B');
-  const a = sim.players.find((x) => x.pid === p)!, b = sim.players.find((x) => x.pid === q)!;
+  const { sim, actors: [a, b] } = started(3), p = a.pid; clear(sim);
   put(a.ent!, 11, 12.5, 0); put(b.ent!, 11, 13.5);
   sim.binary(p, encodeInputs(1, Array.from({ length: 12 }, (_, i) => ({ ...ZERO, act: i ? 0 : ACT.PUSH }))));
   run(sim, 9);
@@ -235,6 +234,17 @@ test('a full game of bots finishes, with nobody inside furniture', () => {
       if (e.x > b.x0 - RADIUS + 0.12 && e.x < b.x1 + RADIUS - 0.12 && e.z > b.z0 - RADIUS + 0.12 && e.z < b.z1 + RADIUS - 0.12) bad++;
   }
   assert.equal(sim.phase, PHASE.FINAL); assert.equal(seen.size, 5); assert.ok(done > 5); assert.ok(caught > 0); assert.equal(bad, 0);
+});
+
+test('the waiting room has no characters, also after a game', () => {
+  const { sim, msgs } = room(3), a = sim.join('A'), b = sim.join('B'); sim.message(a, { t: 'bot' });
+  sim.binary(a, encodeInputs(1, Array.from({ length: 12 }, () => ({ ...ZERO, mx: 127 })))); run(sim, 30);
+  assert.equal(sim.ents.length, 0); assert.ok(sim.players.every((p) => !p.ent));
+  sim.message(a, { t: 'start' }); assert.ok(sim.players.every((p) => p.ent)); run(sim, 5);
+  sim.phase = PHASE.FINAL; sim.message(a, { t: 'lobby' }); run(sim, 5);
+  assert.equal(sim.phase, PHASE.LOBBY); assert.equal(sim.ents.length, 0); assert.ok(sim.players.every((p) => !p.ent && !p.guard && !p.late));
+  const last = msgs.findLast((x) => x.pid === b && x.m.t === 'ents')!.m; assert.ok(last.t === 'ents' && last.self === 0 && !last.ents.length);
+  sim.message(a, { t: 'start' }); assert.equal(sim.phase, PHASE.PREP); assert.ok(sim.players.every((p) => p.ent));
 });
 
 test('who guards first is drawn at random, and everyone gets one turn', () => {

@@ -82,8 +82,8 @@ export class Sim {
     }
     const p = this.addPlayer(cleanName(name) || `Khách ${this.nextPid}`, false);
     this.out.json(p.pid, { t: 'you', pid: p.pid, token: p.token });
-    if (this.phase === PHASE.LOBBY) this.spawnLobby(p);
-    else { p.late = p.caught = true; if (this.phase !== PHASE.FINAL) this.order.push(p.pid); } // watches this round, plays from the next one and gets a turn as the guard
+    // The waiting room is only a screen: nobody has a character until the round starts.
+    if (this.phase !== PHASE.LOBBY) { p.late = p.caught = true; if (this.phase !== PHASE.FINAL) this.order.push(p.pid); } // watches this round, plays from the next one and gets a turn as the guard
     this.sendEnts(); this.sendState(); this.sendWorld(p);
     return p.pid;
   }
@@ -123,7 +123,7 @@ export class Sim {
     if (m.t === 'pub') { if (this.pub !== (m.on === true)) { this.pub = m.on === true; this.sendState(); } }
     else if (m.t === 'bot' && this.phase === PHASE.LOBBY && this.players.length < RULES.maxPlayers) {
       const name = BOT_NAMES.find((n) => !this.players.some((p) => p.name === n))!;
-      this.spawnLobby(this.addPlayer(name, true)); this.sendEnts(); this.sendState();
+      this.addPlayer(name, true); this.sendEnts(); this.sendState();
     } else if (m.t === 'nobot' && this.phase === PHASE.LOBBY) {
       const b = this.players.filter((p) => p.bot).at(-1);
       if (b) { this.drop(b); this.sendEnts(); this.sendState(); }
@@ -153,11 +153,6 @@ export class Sim {
     this.ents.push(e);
     return e;
   }
-  private spawnLobby(p: Player) {
-    if (p.ent) this.ents = this.ents.filter((e) => e !== p.ent);
-    p.ent = this.spawn({ x: 10.5 + this.rng() * 7, z: 12.2 + this.rng() * 2.6, yaw: Math.PI }, { ...this.newLook(), shirt: (p.pid * 3) % 10 }, false, p.pid);
-    p.caught = p.escaped = p.late = p.guard = false; p.secret = null;
-  }
   private resetWorld() {
     this.ents = []; this.taken.clear(); this.pending = null; this.done = 0; this.work.fill(0); this.chicken = 0; this.alarms = [];
     this.mannequin = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME }; this.askCool = 0; this.calm = 5;
@@ -167,7 +162,7 @@ export class Sim {
   private toLobby() {
     this.phase = PHASE.LOBBY; this.nextId = 1; this.resetWorld();
     this.players = this.players.filter((p) => p.bot || p.online);
-    for (const p of this.players) { p.score = 0; p.ent = null; this.spawnLobby(p); }
+    for (const p of this.players) { p.score = 0; p.ent = null; p.queue = []; p.caught = p.escaped = p.late = p.guard = false; p.secret = null; }
     this.sendEnts(); this.sendState(); this.sendWorld();
   }
   private startGame() {
