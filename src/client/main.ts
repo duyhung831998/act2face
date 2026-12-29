@@ -13,8 +13,9 @@ import { online, solo, type Link } from './net.ts';
 import { announce, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
 import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
 import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
+import { RIM, RIM_AT, type Rims } from './outline.ts';
 import { icon, ITEMS, Things } from './items.ts';
-import { BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, MANNEQUIN_DROP, SALES, ST, STATIONS, zoneAt } from '../shared/map.ts';
+import { BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const q = new URLSearchParams(location.search);
@@ -177,12 +178,12 @@ function menu() {
 let drawT = 0;
 function endDraw() { clearTimeout(drawT); $('draw').hidden = true; }
 function startDraw() {
-  const st = state!, el = $('draw'), names = st.players, win = names.findIndex((p) => p.guard), g = amGuard();
+  const st = state!, el = $('draw'), names = st.players, wins = names.flatMap((p, i) => (p.guard ? [i] : [])), win = wins[0] ?? -1, g = amGuard();
   if (mine()?.late || win < 0) return endDraw();
   clearTimeout(drawT); down.clear(); el.hidden = false;
   const card = () => {
-    const boss = names[win];
-    el.innerHTML = `<div class="you ${g ? 'g' : 'a'}"><span>Bạn là</span><b>${g ? 'Bảo vệ' : 'Kẻ phá hoại'}</b><p>${g ? 'Tìm người thật giữa đám khách và thổi còi bắt.' : `Trà trộn vào đám khách, phá ${st.quota} việc rồi đi ra cửa. Bảo vệ là ${esc(boss?.name ?? '')}.`}</p></div>`;
+    const boss = wins.map((i) => names[i].name).join(' và '), pal = wins.map((i) => names[i]).find((p) => p.pid !== me)?.name;
+    el.innerHTML = `<div class="you ${g ? 'g' : 'a'}"><span>Bạn là</span><b>${g ? 'Bảo vệ' : 'Kẻ phá hoại'}</b><p>${g ? `Tìm người thật giữa đám khách và thổi còi bắt.${pal ? ` Bạn trực cùng ${esc(pal)}, dùng chung số còi.` : ''}` : `Trà trộn vào đám khách, phá ${st.quota} việc rồi đi ra cửa. Bảo vệ là ${esc(boss)}.`}</p></div>`;
     if (g) sfx.bell(); else sfx.mission();
     drawT = window.setTimeout(endDraw, 2000);
   };
@@ -191,20 +192,21 @@ function startDraw() {
   const li = [...el.querySelectorAll('li')], n = li.length, total = n * Math.max(2, Math.round(11 / n)) + win; let i = 0;
   const hop = () => {
     li.forEach((x, c) => (x.className = c === i % n ? 'on' : ''));
-    if (i === total) { li[win].className = 'on win'; sfx.done(); drawT = window.setTimeout(card, 800); return; }
+    if (i === total) { wins.forEach((w) => (li[w].className = 'on win')); sfx.done(); drawT = window.setTimeout(card, 800); return; }
     sfx.beep(); const left = total - i++; drawT = window.setTimeout(hop, left > 5 ? 85 : 85 + (6 - left) * 48);
   };
   hop();
 }
+const MAX = 7; // seats in a room
 const k = (s: string) => `<kbd>${s}</kbd>`;
 function show(what: string) {
   overlay = what; const o = $('over'); o.hidden = !what; if (!what) return;
   document.exitPointerLock?.();
-  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><div class="cols">
+  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá và đồ nhặt, viền xanh là cửa kho, phòng thử, bàn camera và đồ của bảo vệ.</p><div class="cols">
     <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách ít khi chạy, hay dừng lại ngắm đồ.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
     <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
     <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
-    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng.</p>
+    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
   else if (what === 'name') {
     o.innerHTML = `<form class="card" id="nameForm"><h2>Đổi tên</h2><label>Tên của bạn<input id="newName" maxlength="16" value="${esc(mine()?.name ?? myName)}" autocomplete="off"></label><div class="row"><button class="main">Lưu</button><button type="button" id="ok">Thôi</button></div></form>`;
@@ -248,7 +250,7 @@ function ui() {
     document.exitPointerLock?.();
     if (soloMode) { panel.innerHTML = ''; return; } // practice goes straight into the round
     const host = !!p?.host, n = state.players.length, lastBot = state.players.findLast((x) => x.bot);
-    const seats = Array.from({ length: 5 }, (_, i) => {
+    const seats = Array.from({ length: MAX }, (_, i) => {
       const x = state!.players[i];
       if (!x) return `<li class="free"><i></i><span>Chỗ trống</span>${host && i === n ? '<button id="bot">Thêm máy</button>' : ''}</li>`;
       const tag = [x.pid === me ? 'bạn' : '', x.host ? 'chủ phòng' : '', x.bot ? 'máy' : ''].filter(Boolean).join(', ');
@@ -259,8 +261,8 @@ function ui() {
       ${host ? `<div class="seg"><button id="vis1" class="${state.pub ? 'on' : ''}" aria-pressed="${state.pub}">Công khai</button><button id="vis0" class="${state.pub ? '' : 'on'}" aria-pressed="${!state.pub}">Riêng tư</button></div>` : ''}
       <p>${state.pub ? 'Phòng công khai: ai cũng thấy và vào được.' : 'Phòng riêng tư: chỉ vào bằng mã hoặc link.'}</p>
       <div class="row"><button id="how2">Cách chơi</button><button id="set2">Cài đặt</button><button id="out2">Rời phòng</button></div></section>
-      <section><h3>Người chơi ${n}/5</h3><ul class="seats">${seats}</ul>
-      ${host ? `<button class="main full" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button><p class="tight note">${n < 2 ? 'Cần ít nhất 2 người. Rủ thêm bạn hoặc thêm máy.' : 'Bấm Chơi là bốc thăm ai làm bảo vệ rồi vào siêu thị.'}</p>` : '<p class="wait">Chờ chủ phòng bấm Chơi…</p>'}</section></div></div>`;
+      <section><h3>Người chơi ${n}/${MAX}</h3><ul class="seats">${seats}</ul>
+      ${host ? `<button class="main full" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button><p class="tight note">${n < 2 ? 'Cần ít nhất 2 người. Rủ thêm bạn hoặc thêm máy.' : 'Bấm Chơi là bốc thăm ai làm bảo vệ rồi vào siêu thị.' + (n >= MAX ? ' Đủ 7 người nên có 2 bảo vệ.' : ' Đủ 7 người thì có 2 bảo vệ.')}</p>` : '<p class="wait">Chờ chủ phòng bấm Chơi…</p>'}</section></div></div>`;
     $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { $('status').textContent = 'Link mời: ' + u; } };
     $('rename').onclick = () => show('name'); $('how2').onclick = () => show('how'); $('set2').onclick = () => show('set'); $('out2').onclick = leave;
     if (host) {
@@ -380,6 +382,7 @@ const MX = (x: number) => ((x + HALF_W) / (HALF_W * 2)) * 432, MZ = (z: number) 
 function minimap(now: number) {
   const g = mapG, guard = amGuard(); g.drawImage(mapBase, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle';
   const dot = (x: number, z: number, r: number, c: string, t = '') => { g.fillStyle = '#fff'; g.beginPath(); g.arc(MX(x), MZ(z), r + 3, 0, 7); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(MX(x), MZ(z), r, 0, 7); g.fill(); if (t) { g.fillStyle = '#fff'; g.font = `800 ${r * 1.7}px "Baloo 2"`; g.fillText(t, MX(x), MZ(z) + 1.5); } };
+  { const d = DROPS[world.mannequin.to]; if (!guard && d && world.mannequin.s === 'carry') dot(d.x, d.z, 15, '#d99a00', '★'); }
   if (!guard && state) { STATIONS.forEach((s, i) => { if (i < 7 && !((snap!.done >> i) & 1)) { const m = i === ST.MANNEQUIN ? world.mannequin : s; dot(m.x, m.z, 12, '#e8483f', String(i + 1)); } }); for (const p of state.players) { const a = p.pid !== me && p.ent ? actors.get(p.ent) : null; if (a && !p.guard) dot(a.x, a.z, 8, '#1f8f84'); } }
   for (const p of pins) { g.strokeStyle = '#e8483f'; g.lineWidth = 6; g.beginPath(); g.arc(MX(p.x), MZ(p.z), 12 + ((now * 22) % 20), 0, 7); g.stroke(); dot(p.x, p.z, 9, '#e8483f', '!'); }
   const a = actors.get(selfId); if (a) { g.save(); g.translate(MX(a.x), MZ(a.z)); g.rotate(Math.PI - a.yaw); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -17); g.lineTo(12, 13); g.lineTo(-12, 13); g.fill(); g.fillStyle = guard ? '#2c5fae' : '#33241f'; g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 9); g.lineTo(-7, 9); g.fill(); g.restore(); }
@@ -387,19 +390,31 @@ function minimap(now: number) {
 const put = (id: string, h: string) => { const e = $(id); if (e.dataset.h !== h) { e.dataset.h = h; e.innerHTML = h; } };
 const tips = new Set<string>(); let zone = '', zoneT = 0, lastKey = 0, wasDark = false;
 let calmAt = 0, calmPh = -1, toldAt = -99;
+/** What lies within reach, or nearly: shown with a bright rim. */
+function rims(self: Actor | null): Rims {
+  const b = pred.body, s = snap, r: Rims = { near: [], use: -1 }; if (!self || !b || !s || !state || MAU || b.load === 2 || b.mode === MODE.BOX || b.mode === MODE.CAUGHT) return r;
+  const g = amGuard(), to = s.target, by = (i: number, d: number, at: { x: number; z: number } = RIM_AT[i]) => { if (Math.hypot(at.x - self.x, at.z - self.z) < d) r.near.push(i); };
+  if (g) { by(RIM.DESK, 3); if (to === PROMPT.DESK) r.use = RIM.DESK; return r; }
+  if (state.phase === PHASE.PLAY) for (let i = 0; i < 7; i++) if (!((s.done >> i) & 1) && !(i === ST.CHICKEN && world.chicken) && !(i === ST.MANNEQUIN && world.mannequin.s === 'carry')) by(i, 2.8, i === ST.MANNEQUIN ? world.mannequin : undefined);
+  if (b.load === 1) by(RIM.DROP, 4); else DOORS.forEach((_, i) => by(RIM.DOOR + i, 2.6));
+  by(RIM.FITTING, 2.6);
+  if (to >= PROMPT.STATION && to < PROMPT.STATION + 7) r.use = to - PROMPT.STATION; else if (to === PROMPT.PARTNER) r.use = ST.MANNEQUIN; else if (to === PROMPT.DROP) r.use = RIM.DROP;
+  else if (to === PROMPT.DRESS) r.use = RIM.FITTING; else if (to === PROMPT.DOOR) r.use = r.near.find((i) => i >= RIM.DOOR && i < RIM.FITTING) ?? -1;
+  return r;
+}
 function hud(now: number) {
   const s = snap!, st = state!, p = mine(), ph = st.phase, live = isLive(ph), g = !!p?.guard, self = actors.get(selfId), t = Math.ceil(s.time);
   // once a round is under way, leave the picture alone; Tab brings the notes back
   if (ph !== calmPh) { calmPh = ph; if (ph === PHASE.PLAY) calmAt = now + 14; } if (secret?.done) { if (toldAt < -1) toldAt = now + 5; } else toldAt = -99;
   $('hud').classList.toggle('calm', live && !!self && now > calmAt && now > toldAt && !down.has('Tab'));
   put('timer', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); $('timer').className = (ph === PHASE.PLAY && t <= 30) || ph === PHASE.ESCAPE ? 'low' : '';
-  const n = STATIONS.filter((_, i) => (s.done >> i) & 1).length, pips = Array.from({ length: st.quota }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
+  const n = tally(s.done), pips = Array.from({ length: st.quota }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
   put('quota', ph === PHASE.PREP ? 'Hóa trang' : ph === PHASE.ESCAPE ? (g ? `Chặn cửa ra! Còn ${s.whistles} còi` : 'Ra cửa đi, đừng chạy!') : `<span>${g ? 'Bị phá' : 'Việc xấu'}</span><span class="pips">${pips}</span><span>${s.whistles} còi</span>`);
   let h = ''; const bar = s.progress > 0 ? `<div class="bar"><i style="width:${s.progress * 100}%"></i></div>` : '', chip = (x: string) => `<span class="p">${x}</span>`;
   if (live && self && !g) {
     const o = s.target, carry = !!(pred.body?.load), belly = pred.body?.load === 1;
-    if (pred.body?.load === 2) h = chip(`${k('E')} Thả ma nơ canh xuống`);
-    else if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}`) + bar;
+    if (pred.body?.load === 2) h = `${chip(`Đưa tới ${DROPS[world.mannequin.to]?.name ?? ''}`)}<br>${chip(`${k('E')} Thả ma nơ canh xuống`)}`;
+    else if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}${o === PROMPT.STATION + ST.MANNEQUIN ? ` tới ${DROPS[world.mannequin.to]?.name ?? ''} (+3 điểm mỗi người, tính 2 việc)` : ''}`) + bar;
     else if (o === PROMPT.PARTNER) h = chip('Cần thêm một người khiêng. Giữ E và chờ đồng đội!');
     else if (o === PROMPT.DROP) h = chip(`${k('E')} Giữ để nhét gà vào tủ`) + bar;
     else if (o === PROMPT.DOOR) h = chip(`${k('E')} Chui qua cửa kho`); else if (o === PROMPT.DRESS) h = chip(`${k('E')} Thay đồ khác`);
@@ -507,11 +522,13 @@ export function frame(nowMs: number, draw = true) {
   crowd.flush();
   ring.visible = !!self && !replay && !cctv && (live || ph === PHASE.PREP); if (self) { ring.position.x = self.x; ring.position.z = self.z; }
 
-  const s = snap, guardA = [...actors.values()].find((a) => a.guard) ?? null;
+  const s = snap, guardsA = [...actors.values()].filter((a) => a.guard).sort((a, b) => Math.hypot(a.x - focus.x, a.z - focus.z) - Math.hypot(b.x - focus.x, b.z - focus.z)), guardA = guardsA[0] ?? null;
   const star = s?.ev === EV.STAR ? [...actors.entries()].find(([id]) => (flags.get(id) ?? 0) & 4)?.[1] ?? null : null;
-  const ctx: Ctx = { dt, now, done: s && state && (live || ph === PHASE.REVEAL) ? s.done : 0, playing: live, escape: ph === PHASE.ESCAPE || ph === PHASE.REVEAL && !!s && s.done > 0 && result?.winner === 'actors', ev: live && s ? s.ev : 0, evWarn: !!s?.evWarn, sale: live && s?.ev === EV.SALE ? sale : null, star, guard: guardA, actors, modes, watched: !!s?.watched, focus, overview };
-  { const g = guardA && (guardA.anim.lamp > 0.3) && guardA.rig ? { hand: guardA.rig.hand[1], yaw: guardA.yaw } : null; things.update(dt, now, !!mine()?.guard, live && !cctv ? g : null); }
-  world.update(ctx); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z); } }
+  const ctx: Ctx = { dt, now, done: s && state && (live || ph === PHASE.REVEAL) ? s.done : 0, playing: live, escape: ph === PHASE.ESCAPE || ph === PHASE.REVEAL && !!s && s.done > 0 && result?.winner === 'actors', ev: live && s ? s.ev : 0, evWarn: !!s?.evWarn, sale: live && s?.ev === EV.SALE ? sale : null, star, guard: guardA, guards: guardsA, actors, modes, watched: !!s?.watched, focus, overview };
+  { const a = guardsA.find((q) => q.anim.lamp > 0.3 && q.rig), g = a ? { hand: a.rig!.hand[1], yaw: a.yaw } : null; things.update(dt, now, !!mine()?.guard, live && !cctv ? g : null, live && self && !cctv && pred.body && !pred.body.item && pred.body.load !== 2 && pred.body.mode !== MODE.BOX ? things.near(self.x, self.z, !!mine()?.guard, 2.4) : null); }
+
+  world.update(ctx);
+  world.outline(dt, now, rims(self && live && !cctv ? self : null)); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z); } }
 
   // sounds of people nearby
   for (const [id, a] of actors) {
@@ -530,11 +547,12 @@ export function frame(nowMs: number, draw = true) {
     if (replay) label('re', replay.clip.text, replay.clip.wrong ? 'bad' : 'good', replay.clip.x, 2.2, replay.clip.z, used);
     else if (!MAU) for (const pl of state.players) { const a = pl.ent && pl.pid !== me ? actors.get(pl.ent) : null; if (a && !cctv && !(pl.guard && self && live && (Math.hypot(a.x - self.x, a.z - self.z) > 13 || !lineClear(a.x, a.z, self.x, self.z, 0.02)))) label('p' + pl.pid, pl.name, hidden && !pl.guard ? 'mate' : ph === PHASE.REVEAL && !pl.guard ? 'mate big' : '', a.x, 1.78 + Math.max(0, a.anim.pose[P.rootY]), a.z, used); }
     if (p?.guard && live && !cctv && snap.target && snap.target < 200) { const a = actors.get(snap.target); if (a) label('mark', '!', 'mark', a.x, 1.66, a.z, used); }
+    const dropTo = DROPS[world.mannequin.to];
     if (self && live && !p?.guard && !MAU) {
       const b = pred.body, far = (x: number, z: number) => Math.round(Math.hypot(x - self.x, z - self.z));
       if (ph === PHASE.ESCAPE) label('goal', `Lối ra ${far(EXIT.x, EXIT.z)} m`, 'goal', EXIT.x, 2.4, EXIT.z, used, true);
       else if (b?.load === 1) label('goal', `Tủ gửi đồ ${far(CHICKEN_DROP.x, CHICKEN_DROP.z)} m`, 'goal', CHICKEN_DROP.x, 2, CHICKEN_DROP.z, used, true);
-      else if (b?.load === 2) label('goal', `Thu ngân ${far(MANNEQUIN_DROP.x, MANNEQUIN_DROP.z)} m`, 'goal', MANNEQUIN_DROP.x, 2, MANNEQUIN_DROP.z, used, true);
+      else if (b?.load === 2 && dropTo) label('goal', `${dropTo.name} ${far(dropTo.x, dropTo.z)} m`, 'goal', dropTo.x, 2, dropTo.z, used, true);
       else if (ctx.sale) label('goal', `Giảm giá ${far(ctx.sale.x, ctx.sale.z)} m`, 'goal', ctx.sale.x, 2.6, ctx.sale.z, used, true);
       else if (star && star !== self) label('goal', 'Người nổi tiếng', 'goal', star.x, 2.3, star.z, used, true);
       for (const d of DOORS) if (Math.hypot(d.x - self.x, d.z - self.z) < 9 && !b?.load) label('d' + d.z, 'Cửa kho', 'small', d.x, 2.35, d.z, used);

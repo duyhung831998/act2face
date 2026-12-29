@@ -19,7 +19,8 @@ export const PROMPT = { STATION: 200, DROP: 210, DOOR: 211, PARTNER: 212, DESK: 
 export interface Look { skin: number; shirt: number; pants: number; hair: number; hairColor: number; extra: number; size: number; pattern: number; skirt: boolean; basket: boolean }
 export interface EntInfo { id: number; look: Look; guard: boolean }
 export interface PlayerInfo { pid: number; name: string; score: number; ent: number; guard: boolean; caught: boolean; escaped: boolean; late: boolean; bot: boolean; host: boolean; online: boolean }
-export interface MannequinState { s: 'home' | 'carry' | 'down' | 'done'; a: number; b: number; x: number; z: number }
+/** to: which of DROPS it must reach (-1: not your business, guard). */
+export interface MannequinState { to: number; s: 'home' | 'carry' | 'down' | 'done'; a: number; b: number; x: number; z: number }
 /** Something to pick up (k is an ITEM), or a peel waiting on the floor. */
 export interface Thing { id: number; k: number; x: number; z: number }
 export interface Award { name: string; title: string; detail: string }

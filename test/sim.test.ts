@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim, RULES } from '../src/shared/sim.ts';
-import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, free, inPit, inWet, lineClear, MANNEQUIN_DROP, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
+import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, free, inPit, inWet, lineClear, DROPS, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
 import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input, ITEM, ZIP } from '../src/shared/motion.ts';
 import { decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
 
@@ -38,7 +38,7 @@ function clear(sim: Sim, keep: E[] = []) { for (const e of sim.ents) if (!keep.i
 const kinds = (msgs: { pid: number; m: ServerMsg }[], pid: number) => msgs.flatMap((x) => (x.pid === pid && x.m.t === 'fx' ? [x.m.kind] : []));
 
 test('every place people go is walkable and reachable', () => {
-  const all = [...SPOTS, ...QUEUE, ...DOORS, ...STATIONS.slice(0, 7), FITTING, CHICKEN_DROP, { x: EXIT.x, z: 16.4 }, MANNEQUIN_DROP];
+  const all = [...SPOTS, ...QUEUE, ...DOORS, ...STATIONS.slice(0, 7), FITTING, CHICKEN_DROP, { x: EXIT.x, z: 16.4 }, ...DROPS];
   for (const s of all) {
     for (const b of BOXES) assert.ok(!(s.x > b.x0 && s.x < b.x1 && s.z > b.z0 && s.z < b.z1), `spot inside ${b.kind} ${s.x},${s.z}`);
     const end = findPath(16.5, 12, s.x, s.z).at(-1);
@@ -122,9 +122,11 @@ test('the mannequin takes two people', () => {
   play(sim, 5, [[a, { btn: BTN_WORK }]]); assert.equal(m.s, 'carry', 'the hold that lifted it does not drop it');
   play(sim, 2, [[a, {}]]); play(sim, 40, [[a, { btn: BTN_WORK }], [b, { btn: BTN_WORK }]]);
   assert.equal(m.s, 'down', 'a fresh press sets it down, and holding on does not lift it again'); assert.equal(a.ent!.load + b.ent!.load, 0);
-  put(a.ent!, MANNEQUIN_DROP.x + 0.6, MANNEQUIN_DROP.z); put(b.ent!, MANNEQUIN_DROP.x - 0.6, MANNEQUIN_DROP.z);
-  a.ent!.load = b.ent!.load = 2; Object.assign(sim.mannequin, { s: 'carry', a: a.ent!.id, b: b.ent!.id }); run(sim, 2);
-  assert.equal(sim.done, 1 << ST.MANNEQUIN); assert.equal(a.score, 1); assert.equal(b.score, 1); assert.equal(a.ent!.load, 0);
+  const D = DROPS[m.to], wrong = DROPS[(m.to + 1) % 4], both = (q: { x: number; z: number }) => { put(a.ent!, q.x + 0.6, q.z); put(b.ent!, q.x - 0.6, q.z); };
+  both(wrong);
+  a.ent!.load = b.ent!.load = 2; Object.assign(sim.mannequin, { s: 'carry', a: a.ent!.id, b: b.ent!.id }); run(sim, 2); assert.equal(sim.done, 0, 'not the place that was drawn');
+  both(D); run(sim, 2);
+  assert.equal(sim.done, 1 << ST.MANNEQUIN); assert.equal(a.score, 3); assert.equal(b.score, 3); assert.equal(sim.doneCount, 2); assert.equal(a.ent!.load, 0);
 });
 
 test('with a sign on the back, even the guard can be shoved over', () => {
@@ -146,14 +148,14 @@ test('a question needs the right key in time', () => {
     assert.equal(a.ent!.mode, MODE.ASKED); const key = a.ent!.prompt!.key; assert.equal(snaps.get(a.pid)!.key, key);
     play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.REPLY + (right ? key : (key % 4) + 1) })]]);
     assert.equal(a.ent!.mode, right ? MODE.WAVE + key - 1 : MODE.FLUB);
-    play(sim, 3, [[guard, (i) => ({ act: i ? 0 : ACT.ASK })]]); assert.ok(sim.askCool > 5, 'asking has a cooldown');
+    play(sim, 3, [[guard, (i) => ({ act: i ? 0 : ACT.ASK })]]); assert.ok(guard.askCool > 5, 'asking has a cooldown');
   }
 });
 
 test('enough mischief opens the doors, and walking out wins', () => {
   const { sim, actors, guard } = started();
   const jobs = [ST.CRABS, ST.TAGS, ST.SAUSAGE, ST.MUSIC, ST.CANS], a = actors[0];
-  clear(sim); put(guard.ent!, -20, 14); sim.done = (1 << ST.CHICKEN) | (1 << ST.MANNEQUIN);
+  clear(sim); put(guard.ent!, -20, 14); sim.done = 1 << ST.MANNEQUIN; // worth two
   for (const j of jobs.slice(0, sim.quota - 2)) { const T = STATIONS[j]; assert.equal(sim.phase, PHASE.PLAY); sim.calm = 0; put(a.ent!, T.x, T.z, T.yaw); play(sim, Math.ceil(T.seconds * 30) + 5, [[a, { btn: BTN_WORK }]]); }
   assert.equal(sim.phase, PHASE.ESCAPE);
   const before = a.score;
@@ -331,16 +333,38 @@ test('someone who drops out can come back to the same character', () => {
 });
 
 test('people who lost their tab get their seat back, and a full room gives away seats left empty', () => {
-  const { sim, actors } = started(), [a, b, c] = actors, key = a.token;
-  assert.equal(sim.join('Lạ'), -1); // five people are really here
+  const { sim, actors } = started(7), [a, b, c] = actors, key = a.token;
+  assert.equal(sim.join('Lạ'), -1); // seven people are really here
   assert.equal(sim.join('Lạ', key, true), -1); // a second tab cannot push the first one out
   sim.leave(a.pid); run(sim, 30);
   assert.equal(sim.join('Lạ'), -1); // just stepped out: the seat is held
   assert.equal(sim.join(a.name), a.pid); // new tab, no key, same name
-  assert.notEqual(a.token, key); assert.equal(a.online, true); assert.equal(sim.players.length, 5);
+  assert.notEqual(a.token, key); assert.equal(a.online, true); assert.equal(sim.players.length, 7);
   sim.leave(b.pid); assert.equal(sim.join('Tên mới', b.token, true), b.pid); // the browser remembered the key
   sim.leave(c.pid); run(sim, RULES.holdSeat + 5);
-  assert.equal(sim.join('Lạ'), c.pid); assert.equal(c.name, 'Lạ'); assert.equal(sim.players.length, 5);
+  assert.equal(sim.join('Lạ'), c.pid); assert.equal(c.name, 'Lạ'); assert.equal(sim.players.length, 7);
+});
+
+test('the mannequin goes to one of four places, drawn each round, and the guard is not told', () => {
+  const seen = new Set<number>();
+  for (let i = 1; i < 25; i++) { const { sim, msgs, guard, actors } = started(5, i); seen.add(sim.mannequin.to); const to = (pid: number) => { const w = msgs.findLast((x) => x.pid === pid && x.m.t === 'world')!.m; return w.t === 'world' ? w.mannequin.to : -9; }; assert.equal(to(guard.pid), -1); assert.equal(to(actors[0].pid), sim.mannequin.to); }
+  assert.equal(seen.size, 4);
+});
+
+test('seven people play with two guards, who work side by side', () => {
+  const { sim, msgs, snaps, actors } = started(7), [g1, g2] = sim.guards; assert.equal(sim.guards.length, 2); assert.equal(actors.length, 5);
+  assert.equal(sim.join('Lạ'), -1);
+  const st = msgs.findLast((x) => x.pid === g1.pid && x.m.t === 'state')!.m; assert.ok(st.t === 'state' && st.rounds === 4 && st.players.every((p) => p.pid === g1.pid || p.pid === g2.pid || p.ent === 0));
+  const n = sim.ents.filter((e) => !e.pid), w = sim.whistles, a = actors[0]; clear(sim);
+  // a guard cannot be caught by the other one, and both can blow the whistle at once
+  put(g1.ent!, 10, 12.5, 0); put(g2.ent!, 10, 13.6, Math.PI); play(sim, 2, [[g1, { act: ACT.WHISTLE }]]); assert.equal(sim.whistles, w); assert.ok(!snaps.get(g1.pid)!.target);
+  put(g1.ent!, 8, 12.5, 0); put(g2.ent!, 12, 12.5, 0); put(a.ent!, 8, 13.7); put(n[0], 12, 13.7);
+  play(sim, 40, [[g1, (i) => ({ act: i ? 0 : ACT.WHISTLE })], [g2, (i) => ({ act: i ? 0 : ACT.WHISTLE })]]);
+  assert.equal(a.caught, true); assert.equal(g1.score, 2); assert.equal(g2.score, 0); assert.equal(g2.stats.wrong, 1); assert.equal(sim.whistles, w - 2);
+  // duty goes round in pairs; the last round fills up with somebody who has already been
+  const been = new Set([g1.pid, g2.pid]); let rounds = 1;
+  for (; rounds < 9; rounds++) { (sim as any).phase = PHASE.REVEAL; sim.time = 0.01; run(sim, 2); if (sim.phase === PHASE.FINAL) break; assert.equal(sim.guards.length, 2); sim.guards.forEach((p) => been.add(p.pid)); }
+  assert.equal(rounds, 4); assert.equal(been.size, 7);
 });
 
 test('snapshots survive the trip and bad packets are ignored', () => {

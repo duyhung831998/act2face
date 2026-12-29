@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { BOXES, collide, DOORS, EXIT, HALF_D, HALF_W, MANNEQUIN_HOME, PIT, ST, STATIONS, ZONES } from '../shared/map.ts';
 import { MODE } from '../shared/motion.ts';
+import { Outlines, type Rims } from './outline.ts';
 import { EV, type MannequinState } from '../shared/protocol.ts';
 import { crabGeo, type Actor } from './characters.ts';
 import { canvasTex, FONT, LIGHT, PAL, porthole, rnd, type Built } from './scene.ts';
@@ -10,11 +11,11 @@ import { canvasTex, FONT, LIGHT, PAL, porthole, rnd, type Built } from './scene.
 const { sin, cos, PI, min, max, hypot } = Math;
 const ease = (x: number) => { x = min(1, max(0, x)); return x * x * (3 - 2 * x); };
 const pop = (x: number) => { x = min(1, max(0, x)); return 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2; };
-export interface Ctx { dt: number; now: number; done: number; playing: boolean; escape: boolean; ev: number; evWarn: boolean; sale: { x: number; z: number } | null; star: Actor | null; guard: Actor | null; actors: Map<number, Actor>; modes: Map<number, number>; watched: boolean; focus: { x: number; z: number }; overview: boolean }
+export interface Ctx { dt: number; now: number; done: number; playing: boolean; escape: boolean; ev: number; evWarn: boolean; sale: { x: number; z: number } | null; star: Actor | null; guard: Actor | null; guards: Actor[]; actors: Map<number, Actor>; modes: Map<number, number>; watched: boolean; focus: { x: number; z: number }; overview: boolean }
 
 export class World {
   chicken = 0;
-  mannequin: MannequinState = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME };
+  mannequin: MannequinState = { to: -1, s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME };
   private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private E = new THREE.Euler(); private S1 = new THREE.Vector3(1, 1, 1); private V = new THREE.Vector3();
   private since = new Array(8).fill(-1); // when each piece of mischief happened, by local clock
   private bird: THREE.Group; private legs: THREE.Group; private crabs: THREE.InstancedMesh; private crab: { x: number; z: number; a: number; v: number; t: number; p: number }[] = [];
@@ -45,7 +46,7 @@ export class World {
     this.cans = inst(new THREE.CylinderGeometry(0.115, 0.115, 0.27, 14), porthole(new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.2 })), 55);
     { const s = BOXES.find((b) => b.kind === 'cans')!, x = (s.x0 + s.x1) / 2, z = (s.z0 + s.z1) / 2; let n = 0; for (let l = 0; l < 5; l++) for (let i = 0; i < 5 - l; i++) for (let j = 0; j < 5 - l; j++) { const hx = x + (i - (4 - l) / 2) * 0.245, hy = 0.26 + l * 0.275, hz = z + (j - (4 - l) / 2) * 0.245; this.cans.setColorAt(n++, new THREE.Color((l + i + j) % 2 ? '#e8483f' : '#ffd447')); this.can.push({ x: hx, y: hy, z: hz, vx: 0, vy: 0, vz: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), hx, hy, hz }); } }
     this.saus = inst(new THREE.CapsuleGeometry(0.04, 0.16, 4, 10).rotateZ(PI / 2), porthole(new THREE.MeshStandardMaterial({ color: '#cf4a3a', roughness: 0.25 })), 24);
-    { const s = STATIONS[ST.SAUSAGE]; mesh(new RoundedBoxGeometry(1.3, 0.05, 0.62, 1, 0.02), std('#e8eef5', 0.2)).position.set(s.x, 1.03, s.z - 1.0); }
+    const tray = mesh(new RoundedBoxGeometry(1.3, 0.05, 0.62, 1, 0.02), std('#e8eef5', 0.2)); { const s = STATIONS[ST.SAUSAGE]; tray.position.set(s.x, 1.03, s.z - 1.0); }
     // absurd prices
     const words = ['0 Đ', '-999%', '9 TỶ', 'TRẢ BẰNG GÀ', 'MUA 1 TẶNG 99', 'GIÁ: TÙY TÂM', '3 CÂU ĐÙA', '1 CÁI ÔM'];
     [[18.2, 1.75, -4.2], [19.5, 1.9, -4.9], [14.2, 2.3, -2.2], [15.2, 1.7, -3.2], [19.4, 1.8, 0.6], [13.2, 1.75, 1.5], [22.6, 1.6, -2.4], [22.6, 2.4, -4.6]].forEach(([x, y, z], i) => {
@@ -97,10 +98,11 @@ export class World {
     for (let i = 0; i < 14; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: nt, transparent: true, depthWrite: false, color: PAL[i % 8] })); s.scale.setScalar(0.45); s.userData = { x: -20 + r() * 40, z: -12 + r() * 24, p: r() }; scene.add(s); this.notes.push(s); }
     this.camLed = new THREE.MeshBasicMaterial({ color: '#5b1f1f' });
     for (const c of CCTV) { const g = new THREE.Group(); g.position.set(c.x, c.y + 0.25, c.z); mesh(new RoundedBoxGeometry(0.22, 0.2, 0.42, 1, 0.05), std('#f5f1e6'), g); const l = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), this.camLed); l.position.set(0, 0, 0.24); g.add(l); g.lookAt(c.tx, 0.5, c.tz); scene.add(g); }
+    this.rims = null; this.trayMesh = tray;
     this.reset();
   }
   reset() {
-    this.since.fill(-1); this.canState = 0; this.dollT = 0; this.chicken = 0; this.mannequin = { s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME };
+    this.since.fill(-1); this.canState = 0; this.dollT = 0; this.chicken = 0; this.mannequin = { to: -1, s: 'home', a: 0, b: 0, ...MANNEQUIN_HOME };
     for (const c of this.can) { c.x = c.hx; c.y = c.hy; c.z = c.hz; c.q.identity(); c.vx = c.vy = c.vz = 0; c.w.set(0, 0, 0); }
     const s = STATIONS[ST.CRABS]; for (const c of this.crab) { c.x = s.x + (Math.random() - 0.5) * 2; c.z = s.z + 0.5; }
     this.doll.position.set(MANNEQUIN_HOME.x, 0.18, MANNEQUIN_HOME.z); this.doll.quaternion.identity();
@@ -185,8 +187,14 @@ export class World {
     for (const s of this.fog) { s.position.x = s.userData.x + sin(now * 0.17 + s.userData.p) * 1.1; s.material.opacity = (0.42 + 0.14 * sin(now * 0.4 + s.userData.p)) * (1 - 0.7 * dk); s.visible = !c.overview; }
     this.camLed.color.set(c.watched && sin(now * 7) > -0.3 ? '#ff2a2a' : '#5b1f1f');
     if (now - this.tvAt > 0.2) { this.tvAt = now; const g = this.tvG; g.drawImage(this.tvBase, 0, 0);
-      if (c.playing && G) { const x = ((G.x + HALF_W) / (HALF_W * 2)) * 384, y = ((G.z + HALF_D) / (HALF_D * 2)) * 272; g.strokeStyle = '#ff3b30'; g.lineWidth = 5; g.globalAlpha = 1 - ((now * 1.4) % 1); g.beginPath(); g.arc(x, y, 12 + ((now * 1.4) % 1) * 30, 0, 7); g.stroke(); g.globalAlpha = 1; g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(x, y, 12, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = `800 26px ${FONT}`; g.textAlign = x > 300 ? 'right' : x < 84 ? 'left' : 'center'; g.fillText('BẢO VỆ', x, y > 40 ? y - 20 : y + 40); }
+      if (c.playing) for (const G of c.guards) { const x = ((G.x + HALF_W) / (HALF_W * 2)) * 384, y = ((G.z + HALF_D) / (HALF_D * 2)) * 272; g.strokeStyle = '#ff3b30'; g.lineWidth = 5; g.globalAlpha = 1 - ((now * 1.4) % 1); g.beginPath(); g.arc(x, y, 12 + ((now * 1.4) % 1) * 30, 0, 7); g.stroke(); g.globalAlpha = 1; g.fillStyle = '#ff3b30'; g.beginPath(); g.arc(x, y, 12, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = `800 26px ${FONT}`; g.textAlign = x > 300 ? 'right' : x < 84 ? 'left' : 'center'; g.fillText('BẢO VỆ', x, y > 40 ? y - 20 : y + 40); }
       g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(0, (now * 90) % 272, 384, 22); this.tv.needsUpdate = true; }
+  }
+  private rims: Outlines | null; private trayMesh: THREE.Mesh;
+  /** Bright rims round what the viewer can use from here. */
+  outline(dt: number, now: number, r: Rims) {
+    this.rims ??= new Outlines(this.built.scene, { bird: this.bird, doll: this.doll, legs: this.legs, flaps: this.flaps.map((f) => f.m), tray: [this.trayMesh, this.saus] });
+    this.rims.update(dt, now, r);
   }
   private pitBusy = 1; private S2 = new THREE.Vector3(1, 1, 1); private C = new THREE.Color(); private Q2 = new THREE.Quaternion();
   private lay(vx: number, vz: number) { return this.Q2.setFromUnitVectors(this.S2.set(0, 1, 0), this.V.set(vz, 0.0001, -vx).normalize()); }

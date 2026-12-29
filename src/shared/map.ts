@@ -82,7 +82,12 @@ export const ST = { CHICKEN: 0, CRABS: 1, TAGS: 2, SAUSAGE: 3, MANNEQUIN: 4, MUS
 export const STATION_RANGE = 1.15;
 export const CHICKEN_DROP: Spot = { x: -13, z: 15.45, yaw: 0 };
 export const MANNEQUIN_HOME = { x: -16.6, z: -1.8 };
-export const MANNEQUIN_DROP = { x: -2.7, z: 9.8, r: 1.9 };
+/** How much mischief a set of finished jobs is worth: the mannequin takes two people, so it counts twice. */
+export const tally = (done: number) => { let n = 0; for (let i = 0; i < STATIONS.length; i++) n += ((done >> i) & 1) * (i === ST.MANNEQUIN ? 2 : 1); return n; };
+/** Where the mannequin may have to go: one of these is drawn each round, and only the saboteurs are told. */
+export const DROPS = [
+  { name: 'Quầy thu ngân', x: -2.7, z: 9.8, r: 1.9 }, { name: 'Quầy hải sản', x: -3, z: -9.6, r: 1.9 }, { name: 'Phòng loa', x: 18.5, z: -10, r: 1.9 }, { name: 'Chợ hoa quả', x: 13, z: 11.6, r: 1.9 },
+];
 export const FITTING: Spot = { x: -21.6, z: 2.0, yaw: W };
 /** Staff doors: in one, out another. */
 export const DOORS: Spot[] = [{ x: -23.5, z: -9.4, yaw: W }, { x: 23.5, z: 5.6, yaw: E }, { x: -23.5, z: 14.6, yaw: W }];

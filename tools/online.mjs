@@ -10,7 +10,7 @@ const frames = async (ms) => { const e = Date.now() + ms; while (Date.now() < e)
 await frames(1500); room = await p.evaluate(() => new URLSearchParams(location.search).get('room'));
 console.log('public list:', await rooms());
 const bots = [];
-for (let i = 0; i < 4; i++) {
+for (let i = 0; i < 6; i++) {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws/${room}`); ws.binaryType = 'arraybuffer';
   const o = { ws, snaps: 0, bytes: 0, gaps: [], last: 0, seq: 1, msgs: [], a: i }; bots.push(o);
   ws.on('open', () => ws.send(JSON.stringify({ t: 'hello', name: 'Bạn ' + (i + 1) })));
@@ -18,7 +18,7 @@ for (let i = 0; i < 4; i++) {
   setInterval(() => { if (ws.readyState !== 1) return; if (Math.random() < 0.06) o.a = Math.random() * 6.3; const v = new DataView(new ArrayBuffer(18)); v.setUint8(0, 1); v.setUint32(1, o.seq); v.setUint8(5, 3); for (let k = 0; k < 3; k++) { v.setInt8(6 + k * 4, Math.sin(o.a) * 127); v.setInt8(7 + k * 4, Math.cos(o.a) * 127); } o.seq += 3; ws.send(v.buffer); }, 100);
 }
 await frames(2500); await p.screenshot({ path: 'shots/lobby.jpg', type: 'jpeg' });
-const sixth = new WebSocket(`${base.replace('http', 'ws')}/ws/${room}`); sixth.on('open', () => sixth.send(JSON.stringify({ t: 'hello', name: 'Thừa' }))); sixth.on('message', (d) => console.log('6th player:', String(d)));
+const sixth = new WebSocket(`${base.replace('http', 'ws')}/ws/${room}`); sixth.on('open', () => sixth.send(JSON.stringify({ t: 'hello', name: 'Thừa' }))); sixth.on('message', (d) => console.log('8th player:', String(d)));
 await p.click('#start'); await frames(1500); await p.screenshot({ path: 'shots/draw1.jpg', type: 'jpeg' }); await frames(2200); await p.screenshot({ path: 'shots/draw2.jpg', type: 'jpeg' }); await frames(9000);
 console.log('while playing:', await rooms());
 await p.screenshot({ path: 'shots/online.jpg', type: 'jpeg' });

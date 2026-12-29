@@ -1,6 +1,6 @@
 # Kẻ Phá Hoại
 
-Game 2–5 người trên trình duyệt PC: một người làm bảo vệ, những người còn lại giả làm khách NPC để lén phá siêu thị.
+Game 2–7 người trên trình duyệt PC: một người làm bảo vệ (đủ 7 người thì hai), những người còn lại giả làm khách NPC để lén phá siêu thị.
 
 - Siêu thị 48×34 m, 9 khu, mỗi khu một đặc điểm riêng. 46 khách do máy điều khiển.
 - Phe Phá Hoại: 8 trò phá, chuyền gà, hai người khiêng ma-nơ-canh, nhiệm vụ bí mật, phá đủ thì đi bộ ra cửa.
@@ -27,7 +27,7 @@ Thêm `?lag=200&jitter=90` vào địa chỉ để thử mạng chậm. Nhấn P
 - `src/shared`: luật chơi, di chuyển, bản đồ, NPC. Chạy giống hệt nhau ở máy chủ và chế độ chơi với máy.
 - `src/server`: mỗi phòng là một Durable Object, 30 bước/giây, gửi vị trí 15 lần/giây.
 - `src/client`: đồ họa, animation (`pose.ts`), làm mượt chuyển động (`motionview.ts`), giao diện.
-- `tools`: `stage.mjs` chụp từng cảnh, `sheet.mjs` chụp từng động tác, `online.mjs` thử phòng 5 người.
+- `tools`: `stage.mjs` chụp từng cảnh, `sheet.mjs` chụp từng động tác, `online.mjs` thử phòng 7 người.
 
 ## Đồ họa
 

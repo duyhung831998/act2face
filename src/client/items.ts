@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { BOXES, CARTON } from '../shared/map.ts';
 import { forGuard, ITEM } from '../shared/motion.ts';
+import { BLUE, GOLD, rimGeometry, rimMaterial, triangles } from './outline.ts';
 import type { Thing } from '../shared/protocol.ts';
 
 export const ITEMS: Record<number, { name: string; tip: string; icon: string }> = {
@@ -52,6 +53,7 @@ const pop = (x: number) => { x = min(1, max(0, x)); return 1 + 2.7 * (x - 1) ** 
 interface Shown { t: Thing; at: number; gone: number }
 export class Things {
   private set: Record<number, THREE.InstancedMesh> = {}; private stand: THREE.InstancedMesh; private halo: THREE.InstancedMesh; private floor: THREE.InstancedMesh; private beam: THREE.Group;
+  private rim: Record<number, { mesh: THREE.Mesh; fat: { value: number } }> = {}; private rimK = 0; private rimId = 0;
   private things = new Map<number, Shown>(); private peels = new Map<number, Shown>(); private flying: { x: number; z: number; t: number; a: number }[] = []; private glow = 0;
   private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private E = new THREE.Euler(); private V = new THREE.Vector3(); private S = new THREE.Vector3();
   constructor(scene: THREE.Object3D, porthole: <T extends THREE.Material>(m: T) => T) {
@@ -61,6 +63,7 @@ export class Things {
     this.stand = inst(new THREE.CylinderGeometry(0.25, 0.29, 0.1, 28).translate(0, 0.05, 0), porthole(new THREE.MeshStandardMaterial({ roughness: 0.45 })), 16);
     this.halo = inst(new THREE.RingGeometry(0.31, 0.37, 36).rotateX(-PI / 2), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.8, depthWrite: false }), 16, false);
     { const still = BOXES.filter((b) => b.kind === 'carton'), m = inst(cartonGeo(), mat, still.length); still.forEach((b, i) => m.setMatrixAt(i, this.M.compose(this.V.set((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2), this.Q.setFromEuler(this.E.set(0, (i % 4) * (PI / 2), 0)), this.S.setScalar(1)))); m.count = still.length; }
+    for (const k of Object.keys(this.set).map(Number)) { const { m, fat } = rimMaterial(forGuard(k) ? BLUE : GOLD), mesh = new THREE.Mesh(rimGeometry(triangles([new THREE.Mesh(this.set[k].geometry)])), m); mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.visible = false; scene.add(mesh); this.rim[k] = { mesh, fat }; }
     this.beam = new THREE.Group(); this.beam.visible = false; scene.add(this.beam);
     const light = (o: number) => new THREE.MeshBasicMaterial({ color: '#8a45ff', transparent: true, opacity: o, depthWrite: false, side: THREE.DoubleSide });
     this.beam.add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 1.5, 5, 28, 1, true).translate(0, -2.5, 0).rotateX(-PI / 2), light(0.13)), new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.8, 5, 24, 1, true).translate(0, -2.5, 0).rotateX(-PI / 2), light(0.13)));
@@ -74,12 +77,15 @@ export class Things {
   slip(id: number, x: number, z: number) { this.peels.delete(id); this.flying.push({ x, z, t: 0, a: Math.random() * 6.28 }); }
   /** The nearest thing this side may take. */
   near(x: number, z: number, guard: boolean, range: number): Thing | null { let b: Thing | null = null, bd = range; for (const s of this.things.values()) { const d = Math.hypot(s.t.x - x, s.t.z - z); if (!s.gone && forGuard(s.t.k) === guard && d < bd) { bd = d; b = s.t; } } return b; }
-  update(dt: number, now: number, guardView: boolean, lamp: { hand: THREE.Matrix4; yaw: number } | null) {
+  update(dt: number, now: number, guardView: boolean, lamp: { hand: THREE.Matrix4; yaw: number } | null, close: Thing | null = null) {
     const { M, Q, E, V, S } = this; for (const k in this.set) this.set[k].count = 0; let n = 0, f = 0;
+    if (close && close.id !== this.rimId && this.rimK < 0.08) this.rimId = close.id; // the rim lets go of one thing before it takes the next
+    this.rimK += ((close && close.id === this.rimId ? 1 : 0) - this.rimK) * (1 - Math.exp(-dt * 13)); for (const k in this.rim) this.rim[k].mesh.visible = false;
     for (const [id, s] of this.things) {
       const out = s.gone ? (now - s.gone) / 0.22 : 0; if (out >= 1) { this.things.delete(id); continue; }
       const m = this.set[s.t.k], mine = forGuard(s.t.k) === guardView, k = pop((now - s.at) / 0.45) * (1 - out * out), b = now * 1.6 + id * 1.7, y = 0.46 + 0.05 * sin(b * 1.4) + out * 0.5;
       m.setMatrixAt(m.count++, M.compose(V.set(s.t.x, y, s.t.z), Q.setFromEuler(E.set(s.t.k === ITEM.LAMP ? -0.35 : 0.18, b, 0)), S.setScalar(max(0.001, k))));
+      if (id === this.rimId && this.rimK > 0.03) { const r = this.rim[s.t.k]; r.mesh.visible = true; r.mesh.matrix.copy(M); r.mesh.matrixWorldNeedsUpdate = true; r.fat.value = this.rimK * (0.034 + 0.008 * sin(now * 5.5)); }
       this.stand.setMatrixAt(n, M.compose(V.set(s.t.x, 0, s.t.z), Q.identity(), S.setScalar(max(0.001, pop((now - s.at) / 0.4) * (1 - out))))); this.stand.setColorAt(n, C.set(forGuard(s.t.k) ? '#3f78c9' : '#ffc93c'));
       this.halo.setMatrixAt(n, M.compose(V.set(s.t.x, 0.015, s.t.z), Q.identity(), S.setScalar(max(0.001, (mine ? 1 + 0.12 * sin(now * 4 + id) : 0.001) * (1 - out))))); this.halo.setColorAt(n++, C.set(guardView ? '#7db4ff' : '#fff1a8'));
     }
