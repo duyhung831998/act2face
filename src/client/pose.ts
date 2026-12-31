@@ -13,9 +13,11 @@ export type Pose = Float32Array;
 
 const REST = new Float32Array(PN);
 REST[P.squash] = 1; REST[P.eye] = 1;
-REST[P.hLx] = 0.33; REST[P.hLy] = 0.04; REST[P.hLz] = 0.05;
-REST[P.hRx] = -0.33; REST[P.hRy] = 0.04; REST[P.hRz] = 0.05;
-REST[P.fLx] = 0.115; REST[P.fRx] = -0.115; REST[P.fLz] = REST[P.fRz] = 0.02;
+/** Where a hand hangs when nobody thinks about it: beside the hip, on a nearly straight arm. */
+const HX = 0.28, HY = -0.035, HZ = 0.035, FX = 0.125;
+REST[P.hLx] = HX; REST[P.hLy] = HY; REST[P.hLz] = HZ;
+REST[P.hRx] = -HX; REST[P.hRy] = HY; REST[P.hRz] = HZ;
+REST[P.fLx] = FX; REST[P.fRx] = -FX; REST[P.fLz] = REST[P.fRz] = 0.02;
 
 const { sin, cos, PI, abs, min, max, exp } = Math;
 const TAU = PI * 2;
@@ -50,8 +52,8 @@ const hands = (o: Pose, lx: number, ly: number, lz: number, rx: number, ry: numb
 const loco: Clip = (o, c) => {
   const a = smooth(c.speed / 1.3), r = smooth((c.speed - 2.4) / 1.4), ph = c.phase, w = TAU * ph;
   const stance = mix(0.58, 0.4, r), A = (cycleLength(c.speed) * stance) / 2;
-  foot(o, P.fLx, P.fLy, P.fLz, P.fLp, ph, stance, A, mix(0.1, 0.24, r), a);
-  foot(o, P.fRx, P.fRy, P.fRz, P.fRp, ph + 0.5, stance, A, mix(0.1, 0.24, r), a);
+  foot(o, P.fLx, P.fLy, P.fLz, P.fLp, ph, stance, A, mix(0.1, 0.21, r), a);
+  foot(o, P.fRx, P.fRy, P.fRz, P.fRp, ph + 0.5, stance, A, mix(0.1, 0.21, r), a);
   const br = sin(c.t * 2.5 + c.seed) * (1 - a);
   o[P.rootY] = a * (mix(0.026, 0.055, r) * -cos(2 * w - 0.5) - 0.012);
   o[P.squash] = 1 + 0.012 * br + a * mix(0.02, 0.045, r) * -cos(2 * w - 1.1);
@@ -60,20 +62,26 @@ const loco: Clip = (o, c) => {
   o[P.lean] = a * mix(0.05, 0.3, r) + 0.01 * br;
   o[P.headR] = a * 0.075 * sin(w - 0.25); o[P.headY] = -o[P.twist] * 0.7;
   o[P.headP] = -a * mix(0.02, 0.2, r) + a * 0.04 * cos(2 * w - 1.6) + 0.02 * br;
-  const sw = cos(w - 0.2), k = a * mix(0.2, 0.3, r);
-  o[P.hLz] += -sw * k + r * 0.06; o[P.hRz] += sw * k + r * 0.06;
-  o[P.hLy] += a * (0.05 * sw * sw) + r * 0.2 + 0.008 * br; o[P.hRy] += a * (0.05 * sw * sw) + r * 0.2 + 0.008 * br;
-  o[P.hLx] += r * 0.06; o[P.hRx] -= r * 0.06;
+  // arms swing like pendulums on a stroll and pump at bent elbows on a run
+  const sw = cos(w - 0.2), k = a * mix(0.19, 0.27, r), up = a * 0.07 * sw * sw * (1 - r);
+  o[P.hLz] += -sw * k + a * 0.02 + r * 0.08; o[P.hRz] += sw * k + a * 0.02 + r * 0.08;
+  o[P.hLy] += up + r * (0.25 - 0.11 * sw) + 0.008 * br; o[P.hRy] += up + r * (0.25 + 0.11 * sw) + 0.008 * br;
+  o[P.hLx] -= r * 0.02 * (1 - sw); o[P.hRx] += r * 0.02 * (1 + sw);
+  // standing: the weight goes from one leg to the other, the free foot rests, now and then the hands meet in front
+  const st = 1 - a, W = Math.tanh(2.4 * sin(c.t * 0.45 + c.seed * 5)), L = max(0, W) * st, R = max(0, -W) * st, cl = smooth(sin(c.t * 0.23 + c.seed * 9) * 3 - 1.7) * st;
+  o[P.sway] += 0.05 * W * st; o[P.headR] -= 0.045 * W * st; o[P.twist] += 0.06 * W * st;
+  o[P.fLz] += 0.055 * L; o[P.fLx] += 0.02 * L; o[P.fRz] += 0.055 * R; o[P.fRx] -= 0.02 * R;
+  o[P.hLx] = mix(o[P.hLx], 0.045, cl); o[P.hLy] = mix(o[P.hLy], 0.03, cl); o[P.hLz] = mix(o[P.hLz], 0.3, cl); o[P.hRx] = mix(o[P.hRx], -0.045, cl); o[P.hRy] = mix(o[P.hRy], 0.045, cl); o[P.hRz] = mix(o[P.hRz], 0.3, cl);
   o[P.gazeX] = (1 - a) * 0.8 * sin(c.t * 0.6 + c.seed * 3) ** 3;
   o[P.headY] += (1 - a) * 0.22 * sin(c.t * 0.6 + c.seed * 3 - 0.3) ** 3;
   o[P.mouth] = r * 0.5; o[P.browY] = r * 0.4;
 };
-const look: Clip = (o, c) => {
+const look: Clip = (o, c) => { // hand on the chin, the other arm under its elbow
   const pan = sin(c.tm * 1.3 + c.seed), s = smooth(c.tm / 0.35);
-  o[P.lean] = 0.2 + 0.03 * sin(c.tm * 1.9); o[P.headP] = 0.1; o[P.headY] = 0.32 * pan; o[P.gazeX] = pan;
-  o[P.headR] = 0.1 * sin(c.tm * 0.8 + c.seed);
-  o[P.hRx] = -0.05; o[P.hRy] = 0.44 + 0.012 * sin(c.tm * 9) * s; o[P.hRz] = 0.27;
-  o[P.hLx] = 0.12; o[P.hLy] = 0.2; o[P.hLz] = 0.26;
+  o[P.lean] = 0.12 + 0.02 * sin(c.tm * 1.9); o[P.headP] = 0.08; o[P.headY] = 0.3 * pan; o[P.gazeX] = pan;
+  o[P.headR] = 0.09 + 0.05 * sin(c.tm * 0.8 + c.seed);
+  o[P.hRx] = -0.06; o[P.hRy] = 0.36 + 0.01 * sin(c.tm * 7) * s; o[P.hRz] = 0.3;
+  o[P.hLx] = -0.07; o[P.hLy] = 0.12; o[P.hLz] = 0.27; o[P.fLz] = 0.07; o[P.sway] = 0.04;
   o[P.browY] = 0.5; o[P.browT] = -0.2;
 };
 const scratch: Clip = (o, c) => {
@@ -88,11 +96,10 @@ const phone: Clip = (o, c) => {
   o[P.headP] = 0.42 + 0.03 * nod; o[P.lean] = 0.07; o[P.phone] = 1; o[P.gazeY] = -0.6; o[P.eye] = 0.75;
   o[P.sway] = 0.03 * nod; o[P.mouth] = 0.3 * smooth(sin(c.tm * 0.7 + c.seed) * 4 - 2.5);
 };
-const daze: Clip = (o, c) => {
+const daze: Clip = (o, c) => { // arms gone limp, head on one side, slowly tipping
   const s = sin(c.tm * 1.25 + c.seed), q = sin(c.tm * 1.25 + c.seed - 0.7);
-  o[P.sway] = 0.13 * s; o[P.lean] = -0.05; o[P.headR] = 0.2 * q; o[P.headP] = -0.12; o[P.eye] = 0.5; o[P.mouth] = 0.45;
-  o[P.hLz] = 0.12 + 0.05 * q; o[P.hRz] = 0.12 - 0.05 * q; o[P.hLx] = 0.3 + 0.05 * s; o[P.hRx] = -0.3 + 0.05 * s; o[P.gazeY] = 0.5;
-  o[P.rootR] = 0.03 * s;
+  o[P.sway] = 0.085 * s; o[P.lean] = 0.06; o[P.headR] = 0.2 + 0.08 * q; o[P.headP] = -0.06; o[P.eye] = 0.5; o[P.mouth] = 0.4; o[P.squash] = 0.975;
+  o[P.hLz] = 0.08 + 0.04 * q; o[P.hRz] = 0.08 - 0.04 * q; o[P.gazeY] = 0.5; o[P.fLz] = 0.06;
 };
 const work: Clip = (o, c) => {
   const f = sin(c.tm * 16), peek = sin(c.tm * 2.6), snap = peek > 0.35 ? 1 : peek < -0.35 ? -1 : 0;
@@ -110,8 +117,8 @@ const push: Clip = (o, c) => {
 };
 const whistle: Clip = (o, c) => {
   const up = outBack(span(c.tm, 0, 0.16)), blow = smooth((c.tm - 0.12) / 0.08), tr = sin(c.tm * 48) * blow;
-  o[P.hRx] = mix(-0.33, -0.05, up); o[P.hRy] = mix(0.04, 0.62, up); o[P.hRz] = mix(0.05, 0.33, up);
-  o[P.hLx] = mix(0.33, 0.13, blow); o[P.hLy] = mix(0.04, 0.44, blow); o[P.hLz] = mix(0.05, 0.62, blow);
+  o[P.hRx] = mix(-HX, -0.05, up); o[P.hRy] = mix(HY, 0.62, up); o[P.hRz] = mix(HZ, 0.33, up);
+  o[P.hLx] = mix(HX, 0.13, blow); o[P.hLy] = mix(HY, 0.44, blow); o[P.hLz] = mix(HZ, 0.62, blow);
   o[P.lean] = -0.12 * (1 - blow) + 0.16 * blow; o[P.cheek] = blow * (1 + 0.15 * tr); o[P.squash] = 1 + 0.05 * blow + 0.01 * tr;
   o[P.browT] = -0.7; o[P.eye] = 1 - 0.45 * blow; o[P.headP] = -0.08 * blow; o[P.fLz] = 0.16 * blow; o[P.fRz] = -0.1 * blow;
 };
@@ -119,15 +126,15 @@ const whistle: Clip = (o, c) => {
 const fall: Clip = (o, c) => {
   const t = c.tm, up = smooth((t - 1.18) / 0.5), low = smooth((t - 0.2) / 0.5) * (1 - up), dizzy = smooth((t - 0.55) / 0.2) * (1 - smooth((t - 1.65) / 0.4));
   o[P.squash] = 1 - 0.36 * low; o[P.lean] = 0.85 * low * (1 - 0.3 * up); o[P.headP] = -0.45 * low + 0.1 * dizzy;
-  hands(o, mix(0.33, 0.2, low), mix(0.04, 0.0, low), mix(0.05, 0.4, low), mix(-0.33, -0.2, low), mix(0.04, 0.0, low), mix(0.05, 0.4, low));
-  o[P.fLz] = 0.02 + 0.13 * low; o[P.fRz] = 0.02 - 0.16 * low; o[P.fRp] = 0.7 * low; o[P.fLx] = 0.115 + 0.05 * low; o[P.fRx] = -0.115 - 0.05 * low;
+  hands(o, mix(HX, 0.2, low), mix(HY, 0.0, low), mix(HZ, 0.4, low), mix(-HX, -0.2, low), mix(HY, 0.0, low), mix(HZ, 0.4, low));
+  o[P.fLz] = 0.02 + 0.13 * low; o[P.fRz] = 0.02 - 0.16 * low; o[P.fRp] = 0.7 * low; o[P.fLx] = FX + 0.05 * low; o[P.fRx] = -FX - 0.05 * low;
   o[P.headR] = 0.2 * sin(t * 9) * dizzy; o[P.sway] = 0.07 * sin(t * 9 - 0.8) * dizzy;
   o[P.eye] = t < 0.4 ? 1.35 : mix(0.35, 1, smooth((t - 1.2) / 0.3)); o[P.mouth] = t < 0.4 ? 1 : 0.55 * (1 - smooth((t - 1.3) / 0.4)); o[P.browY] = t < 0.45 ? 1 : 0.3; o[P.browT] = 0.8 * (1 - smooth((t - 1.5) / 0.3)); o[P.gazeX] = 0.8 * sin(t * 11) * dizzy; o[P.gazeY] = 0.8 * cos(t * 11) * dizzy;
 };
 const caught: Clip = (o, c) => {
   const j = outCubic(span(c.tm, 0, 0.14)), hop = sin(PI * span(c.tm, 0, 0.34)), tr = sin(c.tm * 38) * 0.012;
   o[P.rootY] = 0.16 * hop; o[P.squash] = 1 + 0.12 * hop - 0.08 * sin(PI * span(c.tm, 0.34, 0.55));
-  o[P.hLx] = 0.33 + tr; o[P.hRx] = -0.33 + tr; o[P.hLy] = o[P.hRy] = mix(0.04, 0.98, j) + tr; o[P.hLz] = o[P.hRz] = 0.06;
+  o[P.hLx] = 0.4 + tr; o[P.hRx] = -0.4 + tr; o[P.hLy] = o[P.hRy] = mix(HY, 0.98, j) + tr; o[P.hLz] = o[P.hRz] = 0.06;
   o[P.eye] = 1.35; o[P.mouth] = 0.8; o[P.browY] = 1; o[P.browT] = 0.6; o[P.lean] = -0.1; o[P.sway] = tr; o[P.headP] = -0.05;
   o[P.fLy] = 0.03 * hop; o[P.fRy] = 0.03 * hop;
 };
@@ -222,7 +229,7 @@ const doorClip: Clip = (o, c) => {
 };
 const ask: Clip = (o, c) => {
   const j = outBack(span(c.tm, 0, 0.22)), k = 1 - smooth((c.tm - 0.85) / 0.25), w = sin(c.tm * 9) * 0.03;
-  o[P.hRx] = mix(-0.33, -0.16, j * k); o[P.hRy] = mix(0.04, 0.5, j * k) + w; o[P.hRz] = mix(0.05, 0.56, j * k); o[P.hLx] = mix(0.33, 0.25, j); o[P.hLy] = 0.02; o[P.hLz] = -0.06 * j;
+  o[P.hRx] = mix(-HX, -0.16, j * k); o[P.hRy] = mix(HY, 0.5, j * k) + w; o[P.hRz] = mix(HZ, 0.56, j * k); o[P.hLx] = mix(HX, 0.25, j); o[P.hLy] = 0.02; o[P.hLz] = -0.06 * j;
   o[P.lean] = 0.2 * j * k; o[P.headR] = 0.14 * j; o[P.browT] = -0.3; o[P.browY] = 0.5 * j; o[P.mouth] = 0.2 + 0.45 * abs(sin(c.tm * 11)) * k; o[P.fLz] = 0.02 + 0.14 * j * k; o[P.eye] = 0.85;
 };
 const asked: Clip = (o, c) => {
@@ -232,31 +239,31 @@ const asked: Clip = (o, c) => {
 };
 const waveC: Clip = (o, c) => {
   const k = smooth(c.tm / 0.16) * (1 - smooth((c.tm - 1) / 0.24)), w = sin(c.tm * 15);
-  o[P.hRx] = mix(-0.33, -0.36 + 0.13 * w, k); o[P.hRy] = mix(0.04, 0.88, k); o[P.hRz] = mix(0.05, 0.14, k); o[P.sway] = 0.05 * w * k; o[P.headR] = -0.12 * k; o[P.mouth] = 0.55 * k; o[P.browY] = 0.7 * k; o[P.squash] = 1 + 0.03 * k; o[P.rootY] = 0.02 * abs(w) * k;
+  o[P.hRx] = mix(-HX, -0.42 + 0.12 * w, k); o[P.hRy] = mix(HY, 0.88, k); o[P.hRz] = mix(HZ, 0.14, k); o[P.sway] = 0.05 * w * k; o[P.headR] = -0.12 * k; o[P.mouth] = 0.55 * k; o[P.browY] = 0.7 * k; o[P.squash] = 1 + 0.03 * k; o[P.rootY] = 0.02 * abs(w) * k;
 };
 const bow: Clip = (o, c) => {
   const k = keys(c.tm, [[0, 0], [0.12, -0.12], [0.45, 1], [0.8, 1], [1.2, 0]]);
-  o[P.lean] = 0.85 * k; o[P.headP] = 0.35 * k; hands(o, mix(0.33, 0.1, max(0, k)), 0.02, mix(0.05, 0.28, max(0, k)), mix(-0.33, -0.1, max(0, k)), 0.02, mix(0.05, 0.28, max(0, k))); o[P.squash] = 1 - 0.03 * k; o[P.eye] = 1 - 0.7 * max(0, k); o[P.fLz] = o[P.fRz] = 0.02 + 0.03 * k;
+  o[P.lean] = 0.85 * k; o[P.headP] = 0.35 * k; hands(o, mix(HX, 0.1, max(0, k)), 0.02, mix(HZ, 0.28, max(0, k)), mix(-HX, -0.1, max(0, k)), 0.02, mix(HZ, 0.28, max(0, k))); o[P.squash] = 1 - 0.03 * k; o[P.eye] = 1 - 0.7 * max(0, k); o[P.fLz] = o[P.fRz] = 0.02 + 0.03 * k;
 };
 const thumb: Clip = (o, c) => {
   const j = outBack(span(c.tm, 0.02, 0.26)), k = 1 - smooth((c.tm - 1) / 0.24), p = sin(c.tm * 10) * 0.015;
-  o[P.hRx] = mix(-0.33, -0.17, j * k); o[P.hRy] = mix(0.04, 0.47, j * k) + p; o[P.hRz] = mix(0.05, 0.5, j * k); o[P.handR] = j * k; o[P.lean] = -0.06 * j * k; o[P.headR] = 0.13 * j * k; o[P.mouth] = 0.4 * k; o[P.browY] = 0.7 * k; o[P.squash] = 1 + 0.04 * j * k; o[P.twist] = 0.14 * j * k; o[P.eye] = 1 - 0.25 * k;
+  o[P.hRx] = mix(-HX, -0.17, j * k); o[P.hRy] = mix(HY, 0.47, j * k) + p; o[P.hRz] = mix(HZ, 0.5, j * k); o[P.handR] = j * k; o[P.lean] = -0.06 * j * k; o[P.headR] = 0.13 * j * k; o[P.mouth] = 0.4 * k; o[P.browY] = 0.7 * k; o[P.squash] = 1 + 0.04 * j * k; o[P.twist] = 0.14 * j * k; o[P.eye] = 1 - 0.25 * k;
 };
 const shrug: Clip = (o, c) => {
   const k = keys(c.tm, [[0, 0], [0.24, 1.12], [0.36, 1], [0.92, 1], [1.24, 0]]);
-  hands(o, mix(0.33, 0.44, k), mix(0.04, 0.4, k), mix(0.05, 0.2, k), mix(-0.33, -0.44, k), mix(0.04, 0.4, k), mix(0.05, 0.2, k)); o[P.squash] = 1 + 0.05 * k; o[P.headR] = 0.22 * k; o[P.headP] = -0.06 * k; o[P.browY] = 0.95 * k; o[P.browT] = 0.5 * k; o[P.mouth] = 0.12 * k; o[P.gazeY] = 0.5 * k;
+  hands(o, mix(HX, 0.44, k), mix(HY, 0.4, k), mix(HZ, 0.2, k), mix(-HX, -0.44, k), mix(HY, 0.4, k), mix(HZ, 0.2, k)); o[P.squash] = 1 + 0.05 * k; o[P.headR] = 0.22 * k; o[P.headP] = -0.06 * k; o[P.browY] = 0.95 * k; o[P.browT] = 0.5 * k; o[P.mouth] = 0.12 * k; o[P.gazeY] = 0.5 * k;
 };
 const flub: Clip = (o, c) => {
   const a = smooth(c.tm / 0.14) * (1 - smooth((c.tm - 0.34) / 0.1)), b = smooth((c.tm - 0.42) / 0.12) * (1 - smooth((c.tm - 0.66) / 0.1)), g = smooth((c.tm - 0.78) / 0.12), f = sin(c.tm * 36) * 0.012 * g;
-  hands(o, 0.33 + 0.08 * b, 0.04 + 0.4 * b, 0.05 + 0.15 * b, mix(-0.33 + 0.02 * a, -0.16, g), mix(0.04 + 0.7 * a + 0.4 * b, 0.94, g) + f, mix(0.05 + 0.1 * a + 0.15 * b, 0.02, g)); // starts one gesture, tries another, gives up and scratches
+  hands(o, 0.33 + 0.08 * b, 0.04 + 0.4 * b, 0.05 + 0.15 * b, mix(-HX + 0.02 * a, -0.16, g), mix(HY + 0.7 * a + 0.4 * b, 0.94, g) + f, mix(0.05 + 0.1 * a + 0.15 * b, 0.02, g)); // starts one gesture, tries another, gives up and scratches
   o[P.lean] = 0.35 * a - 0.1 * b; o[P.headR] = 0.18 * g - 0.15 * a; o[P.sway] = 0.12 * a - 0.12 * b; o[P.eye] = 1.25; o[P.browY] = 0.8; o[P.browT] = 0.9; o[P.mouth] = 0.35 * g + 0.4 * b; o[P.gazeX] = sin(c.tm * 13); o[P.squash] = 1 - 0.05 * b;
 };
 // dance steps: up, bow-hips, clap, spin arms
 const st = (f: (o: Pose, k: number, b: number, t: number) => void): Clip => (o, c) => { const k = smooth(c.tm / 0.12) * (1 - smooth((c.tm - 1.1) / 0.22)), b = abs(sin(c.tm * TAU * 1.25)); f(o, k, b, c.tm); o[P.mouth] = 0.5 * k; o[P.browY] = 0.6 * k; };
-const step1 = st((o, k, b) => { hands(o, mix(0.33, 0.24, k), mix(0.04, 0.82 + 0.16 * b, k), 0.1, mix(-0.33, -0.24, k), mix(0.04, 0.82 + 0.16 * b, k), 0.1); o[P.rootY] = 0.13 * b * k; o[P.squash] = 1 + (0.09 * b - 0.05) * k; o[P.fLy] = o[P.fRy] = 0.03 * b * k; o[P.headP] = -0.12 * k; });
-const step2 = st((o, k, b, t) => { const s = sin(t * TAU * 1.25); hands(o, 0.27, mix(0.04, 0.12, k), 0.14 * k, -0.27, mix(0.04, 0.12, k), 0.14 * k); o[P.sway] = 0.24 * s * k; o[P.twist] = -0.3 * s * k; o[P.headR] = -0.24 * s * k; o[P.squash] = 1 - 0.09 * b * k; o[P.fLx] = 0.115 + 0.07 * k; o[P.fRx] = -0.115 - 0.07 * k; o[P.fLp] = 0.3 * max(0, -s) * k; o[P.fRp] = 0.3 * max(0, s) * k; });
-const step3 = st((o, k, b) => { const op = mix(0.34, 0.03, b); hands(o, mix(0.33, op, k), mix(0.04, 0.5, k), mix(0.05, 0.34, k), mix(-0.33, -op, k), mix(0.04, 0.5, k), mix(0.05, 0.34, k)); o[P.fLy] = 0.13 * b * k; o[P.fLz] = 0.02 + 0.1 * b * k; o[P.squash] = 1 + (0.05 - 0.09 * b) * k; o[P.lean] = 0.08 * b * k; o[P.headP] = 0.12 * b * k; });
-const step4 = st((o, k, b, t) => { const a = t * TAU * 1.7; hands(o, 0.12, mix(0.04, 0.4 + 0.13 * sin(a), k), mix(0.05, 0.32 + 0.1 * cos(a), k), -0.12, mix(0.04, 0.4 - 0.13 * sin(a), k), mix(0.05, 0.32 - 0.1 * cos(a), k)); o[P.twist] = 0.4 * sin(t * TAU * 0.62) * k; o[P.lean] = (0.15 - 0.1 * b) * k; o[P.squash] = 1 - 0.06 * b * k; o[P.headR] = 0.12 * sin(t * TAU * 1.25) * k; });
+const step1 = st((o, k, b) => { hands(o, mix(HX, 0.24, k), mix(HY, 0.82 + 0.16 * b, k), 0.1, mix(-HX, -0.24, k), mix(HY, 0.82 + 0.16 * b, k), 0.1); o[P.rootY] = 0.13 * b * k; o[P.squash] = 1 + (0.09 * b - 0.05) * k; o[P.fLy] = o[P.fRy] = 0.03 * b * k; o[P.headP] = -0.12 * k; });
+const step2 = st((o, k, b, t) => { const s = sin(t * TAU * 1.25); hands(o, 0.27, mix(HY, 0.12, k), 0.14 * k, -0.27, mix(HY, 0.12, k), 0.14 * k); o[P.sway] = 0.24 * s * k; o[P.twist] = -0.3 * s * k; o[P.headR] = -0.24 * s * k; o[P.squash] = 1 - 0.09 * b * k; o[P.fLx] = FX + 0.07 * k; o[P.fRx] = -FX - 0.07 * k; o[P.fLp] = 0.3 * max(0, -s) * k; o[P.fRp] = 0.3 * max(0, s) * k; });
+const step3 = st((o, k, b) => { const op = mix(0.34, 0.03, b); hands(o, mix(HX, op, k), mix(HY, 0.5, k), mix(HZ, 0.34, k), mix(-HX, -op, k), mix(HY, 0.5, k), mix(HZ, 0.34, k)); o[P.fLy] = 0.13 * b * k; o[P.fLz] = 0.02 + 0.1 * b * k; o[P.squash] = 1 + (0.05 - 0.09 * b) * k; o[P.lean] = 0.08 * b * k; o[P.headP] = 0.12 * b * k; });
+const step4 = st((o, k, b, t) => { const a = t * TAU * 1.7; hands(o, 0.12, mix(HY, 0.4 + 0.13 * sin(a), k), mix(0.05, 0.32 + 0.1 * cos(a), k), -0.12, mix(HY, 0.4 - 0.13 * sin(a), k), mix(HZ, 0.32 - 0.1 * cos(a), k)); o[P.twist] = 0.4 * sin(t * TAU * 0.62) * k; o[P.lean] = (0.15 - 0.1 * b) * k; o[P.squash] = 1 - 0.06 * b * k; o[P.headR] = 0.12 * sin(t * TAU * 1.25) * k; });
 const statue: Clip = (o, c) => {
   const v = Math.floor(c.seed * 7.7) % 3, w = sin(c.tm * 4.4 + c.seed * 9) * 0.02 * smooth((c.tm - 0.4) / 1);
   if (v === 0) { hands(o, 0.32, 0.12, 0.24, -0.32, 0.1, -0.2); o[P.fLy] = 0.13; o[P.fLz] = 0.2; o[P.fLp] = -0.2; o[P.lean] = 0.08; }
@@ -277,10 +284,10 @@ const take: Clip = (o, c) => {
   hands(o, 0.14, y, z, -0.14, y, z); tool(o, smooth((t - 0.3) / 0.05) * (1 - smooth((t - 0.6) / 0.12)), 0, y + 0.05, z + 0.05); o[P.lean] = 0.2 * r * (1 - hug) - 0.12 * hug; o[P.squash] = 1 - 0.1 * sin(PI * span(t, 0.32, 0.55)); o[P.eye] = 1.2; o[P.browY] = 0.8; o[P.mouth] = 0.35 * (1 - hug); o[P.headP] = 0.15 * hug;
 };
 /** Down you go, hands on your head, before the carton lands. */
-const boxed: Clip = (o, c) => { loco(o, c); const k = smooth(c.tm / 0.14); o[P.squash] = mix(o[P.squash], 0.6, k); o[P.lean] = mix(o[P.lean], 0.18, k); hands(o, mix(0.33, 0.13, k), mix(0.04, 0.72, k), mix(0.05, 0.1, k), mix(-0.33, -0.13, k), mix(0.04, 0.72, k), mix(0.05, 0.1, k)); o[P.headP] = 0.2 * k; o[P.browY] = 0.8 * k; };
+const boxed: Clip = (o, c) => { loco(o, c); const k = smooth(c.tm / 0.14); o[P.squash] = mix(o[P.squash], 0.6, k); o[P.lean] = mix(o[P.lean], 0.18, k); hands(o, mix(HX, 0.13, k), mix(HY, 0.72, k), mix(HZ, 0.1, k), mix(-HX, -0.13, k), mix(HY, 0.72, k), mix(HZ, 0.1, k)); o[P.headP] = 0.2 * k; o[P.browY] = 0.8 * k; };
 const drink: Clip = (o, c) => {
   const t = c.tm, up = keys(t, [[0, 0], [0.17, 1], [0.52, 1], [0.7, 0]]), gulp = abs(sin(t * 19)) * up;
-  o[P.hRx] = mix(-0.33, -0.05, up); o[P.hRy] = mix(0.12, 0.52, up); o[P.hRz] = mix(0.2, 0.36, up); o[P.hLx] = mix(0.33, 0.28, up); o[P.hLy] = 0.06; o[P.hLz] = -0.04 * up;
+  o[P.hRx] = mix(-HX, -0.05, up); o[P.hRy] = mix(0.12, 0.52, up); o[P.hRz] = mix(0.2, 0.36, up); o[P.hLx] = mix(HX, 0.28, up); o[P.hLy] = 0.06; o[P.hLz] = -0.04 * up;
   tool(o, smooth(t / 0.08) * (1 - smooth((t - 0.6) / 0.1)), o[P.hRx] + 0.01, o[P.hRy] + 0.06, o[P.hRz] + 0.05);
   o[P.headP] = -0.42 * up + 0.05 * gulp; o[P.lean] = -0.16 * up; o[P.squash] = 1 + 0.05 * up - 0.03 * gulp; o[P.eye] = 1 - 0.75 * up; o[P.cheek] = 0.5 * gulp; o[P.mouth] = 0.3 * up; o[P.browY] = 0.6 * up;
 };
@@ -291,7 +298,7 @@ const pickUp: Clip = (o, c) => {
 };
 const lay: Clip = (o, c) => {
   const k = keys(c.tm, [[0, 0], [0.12, 0.5], [0.26, 1], [0.53, 0]]), peek = smooth(c.tm / 0.1) * (1 - smooth((c.tm - 0.36) / 0.16));
-  o[P.hRx] = mix(-0.33, -0.22, k); o[P.hRy] = mix(0.12, -0.02, k); o[P.hRz] = mix(0.12, -0.36, k); o[P.hLx] = 0.26; o[P.hLy] = 0.1 + 0.1 * k; o[P.hLz] = 0.2 * k; // slyly, behind the back
+  o[P.hRx] = mix(-HX, -0.22, k); o[P.hRy] = mix(0.12, -0.02, k); o[P.hRz] = mix(0.12, -0.36, k); o[P.hLx] = 0.26; o[P.hLy] = 0.1 + 0.1 * k; o[P.hLz] = 0.2 * k; // slyly, behind the back
   tool(o, smooth(c.tm / 0.06) * (1 - smooth((c.tm - 0.25) / 0.05)) * 0.8, o[P.hRx], o[P.hRy] - 0.08, o[P.hRz]);
   o[P.twist] = -0.35 * k; o[P.headY] = 0.55 * peek; o[P.gazeX] = peek; o[P.browY] = 0.7; o[P.mouth] = 0.25; o[P.lean] = 0.1 * k; o[P.squash] = 1 - 0.05 * k;
 };
@@ -316,7 +323,7 @@ const tmp = new Float32Array(PN);
 /** Per-character animation state: clip weights plus springs for the loose parts. */
 /** Ways of walking. Everyone in the shop draws theirs from their looks, players and machine shoppers alike, so a walk never gives anybody away. */
 const GAIT = [ // bounce, sway, twist, lean, head, arm swing, arms out, arms up
-  [0, 0, 0, 0, 0, 1, 0, 0], [0.018, 0.01, 0.03, 0.02, 0.05, 1.3, 0.01, 0.03], [0, 0.075, 0.1, -0.05, 0, 1.15, 0.06, 0.02], [-0.008, 0.03, -0.05, 0.15, -0.1, 0.5, -0.02, 0.05], [0.004, -0.03, -0.08, -0.03, 0.02, 0.55, -0.03, 0.17], [0.004, 0.03, 0.05, -0.06, 0, 1.1, 0.05, 0.03],
+  [0, 0, 0, 0, 0, 1, 0, 0], [0.018, 0.01, 0.03, 0.02, 0.05, 1.3, 0.01, 0.03], [0, 0.075, 0.1, -0.05, 0, 1.15, 0.06, 0.02], [-0.006, 0.02, -0.04, 0.06, -0.04, 0.75, -0.01, 0.01], [0.006, -0.03, -0.06, -0.035, 0.02, 0.8, 0.01, 0.03], [0.004, 0.03, 0.05, -0.05, 0, 1.1, 0.04, 0.02],
 ];
 export const gaitOf = (a: { guard: boolean; look: { gait?: number } }) => a.guard ? 5 : (a.look.gait ?? 0) % 5;
 export class Animator {
@@ -365,7 +372,7 @@ export class Animator {
     const free = this.w[0] / sum, wd = TAU * this.phase, go = smooth(this.speed / 1.3);
     { const g = GAIT[this.gait], a = go * free * (1 - 0.65 * smooth((this.speed - 2.4) / 1.4)) * (1 - this.haul); // running, everybody looks alike
       o[P.rootY] += g[0] * a * -cos(2 * wd - 0.5); o[P.sway] -= g[1] * a * sin(wd + 0.35); o[P.twist] -= g[2] * a * cos(wd); o[P.headY] += g[2] * a * 0.7 * cos(wd); o[P.headR] += g[1] * a * 0.8 * sin(wd - 0.1); o[P.lean] += g[3] * a; o[P.headP] += g[4] * a * cos(2 * wd - 1.4) - g[3] * a * 0.6;
-      const m = 1 + (g[5] - 1) * a; o[P.hLz] = 0.05 + (o[P.hLz] - 0.05) * m + g[7] * 0.7 * a; o[P.hRz] = 0.05 + (o[P.hRz] - 0.05) * m + g[7] * 0.7 * a; o[P.hLx] += g[6] * a; o[P.hRx] -= g[6] * a; o[P.hLy] += g[7] * a; o[P.hRy] += g[7] * a; }
+      const m = 1 + (g[5] - 1) * a; o[P.hLz] = HZ + (o[P.hLz] - HZ) * m + g[7] * 0.7 * a; o[P.hRz] = HZ + (o[P.hRz] - HZ) * m + g[7] * 0.7 * a; o[P.hLx] += g[6] * a; o[P.hRx] -= g[6] * a; o[P.hLy] += g[7] * a; o[P.hRy] += g[7] * a; }
     if (this.belly > 0.02) { // waddle, cradling the bump
       const b = clamp(this.belly) * free;
       o[P.sway] += -sin(wd + 0.35) * 0.13 * b * go; o[P.lean] -= 0.12 * b; o[P.fLx] += 0.05 * b; o[P.fRx] -= 0.05 * b; o[P.headR] += sin(wd - 0.2) * 0.08 * b * go;

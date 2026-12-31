@@ -61,6 +61,7 @@ class Tumble {
     for (let i = 0; i < N; i++) { const k = i * 3; let ax = px * 26, ay = -15.5, az = pz * 26; if (i === KN || i === KN + 1) { ax += t3.x * 11; ay += t3.y * 11; az += t3.z * 11; } if (i === EL || i === EL + 1) { ax -= t3.x * 7; ay -= t3.y * 7; az -= t3.z * 7; }
       if (reach && (i === HA || i === HA + 1)) { const s = this.slip ? -1 : 1; ax += d.x * 26 * s + Math.sin(this.t * 34 + i * 2) * 14; az += d.z * 26 * s + Math.cos(this.t * 31 + i * 3) * 14; ay += 11; }
       if (this.t > 0.45 && this.t < 1 && (i === FT || i === FT + 1)) ay += 16 * Math.max(0, Math.sin(this.t * 15 + i * 2.6)); // stunned little kicks
+      if (i >= EL && i < KN) { const l = Math.hypot(x[k] - o[k], x[k + 1] - o[k + 1], x[k + 2] - o[k + 2]), most = 7.5 * STEP; if (l > most) for (let a = 0; a < 3; a++) o[k + a] = x[k + a] - (x[k + a] - o[k + a]) * (most / l); } // arms flail, they do not whip
       for (let a = 0; a < 3; a++) { const p = x[k + a], vel = (p - o[k + a]) * 0.9965; o[k + a] = p; x[k + a] = p + vel + (a === 0 ? ax : a === 1 ? ay : az) * STEP * STEP; } }
     for (let it = 0; it < 5; it++) {
       for (const [a, b, l, s] of this.links) this.pull(a, b, l, s);
@@ -108,6 +109,11 @@ export const buildOf = (a: { guard: boolean; look: { kind?: number } }) => SPECI
 const A3 = pose3(), T3 = pose3();
 const each = (a: Pose3, b: Pose3, f: (x: V3, y: V3) => void) => { for (const k of ['hips', 'chest', 'head'] as const) f(a[k].p, b[k].p); for (const s of [0, 1]) { f(a.foot[s].p, b.foot[s].p); for (const k of ['hand', 'el', 'kn', 'sh', 'hp'] as const) f(a[k][s], b[k][s]); } };
 const copy = (a: Pose3, b: Pose3) => { each(a, b, (x, y) => x.copy(y)); for (const k of ['hips', 'chest', 'head'] as const) { a[k].q.copy(b[k].q); a[k].s.copy(b[k].s); } for (const s of [0, 1]) a.foot[s].q.copy(b.foot[s].q); };
+/** Which way an elbow points: back on a hanging arm, down when the hand works in front, out when it goes over the head. */
+function elbow(s: number, y: number, z: number, out: V3) {
+  const f = Math.max(0, Math.min(1, z / 0.26)), u = Math.max(0, Math.min(1, (y - 0.42) / 0.36)), h = u * u * (3 - 2 * u), m = (a: number, b: number, c: number) => (a + (b - a) * f) * (1 - h) + c * h;
+  return out.set(s * m(0.4, 0.42, 1), m(-0.15, -0.9, -0.25), m(-0.9, -0.3, -0.15));
+}
 export class Rig {
   /** The whole figure stands this far off its true spot, to keep a snout out of a shelf. */ private off = { x: 0, z: 0 }; /** How far each hand had to give way, in chest space: whatever it holds follows. */ give = [v(), v()];
   bones = new Float32Array(BONES * 12); chest = new THREE.Matrix4(); head = new THREE.Matrix4(); hips = new THREE.Matrix4(); hand = [new THREE.Matrix4(), new THREE.Matrix4()];
@@ -163,15 +169,20 @@ export class Rig {
       r.sh[i].set(s * b.shoulder, 0.335 * b.ty, 0).applyMatrix4(C);
       const hx = o[h], hyy = o[h + 1], hz = o[h + 2], low = Math.max(0, 1 - Math.max(0, hyy) / 0.35), front = Math.max(0, Math.min(1, hz / 0.25)), wd = 1 + (b.tx * (1 + b.belly) - 1) * low; // a wide body needs its arms further out
       r.hand[i].set(hx * wd + s * Math.max(0, b.tx - 1) * 0.06 * low, hyy * b.ty, hz * (0.8 + 0.2 * b.arm) + deep * front * low).applyMatrix4(C);
+      { // short arms stay short: a hand that is asked too far stops within reach, so sleeves and shirt are not dragged along
+        const up = Math.max(0, Math.min(1, (hyy - 0.45) / 0.35)), most = 2 * SEG * b.arm * (1.36 - 0.2 * up + a.anim.haul * 0.6); t2.subVectors(r.hand[i], r.sh[i]); const l = t2.length(); if (l > most) r.hand[i].copy(r.sh[i]).addScaledVector(t2, most / l);
+      }
       this.skirt(r.hand[i], C, b, S, hy, 0.062, a.anim.belly, this.give[i]);
       { // strolling hands keep off the neighbours and the shelves
         const w = a.anim.w[MODE.FREE] * (1 - a.anim.haul), q = r.hand[i], out = { x: 0, z: 0 }; if (w > 0.05) { clear(q.x, q.y, q.z, 0.07, out); for (const u of around) { if (u.id === a) continue; const dx = q.x - u.x, dz = q.z - u.z, d = Math.hypot(dx, dz), m = u.r + 0.05; if (d < m && d > 1e-4) { out.x += (dx / d) * (m - d); out.z += (dz / d) * (m - d); } } const l = Math.hypot(out.x, out.z), c = l > 0.2 ? 0.2 / l : 1; q.x += out.x * c * w; q.z += out.z * c * w; if (l > 1e-3) this.skirt(q, C, b, S, hy, 0.05, a.anim.belly); }
       }
       t2.subVectors(r.hand[i], r.sh[i]); const len = t2.length(), seg = SEG * b.arm, half = Math.min(len / 2, seg), bend = Math.sqrt(Math.max(1e-4, seg * seg - half * half));
-      t3.fromArray(POLE(s)).applyQuaternion(r.chest.q); t2.divideScalar(len || 1); t3.addScaledVector(t2, -t3.dot(t2)).normalize(); r.el[i].addVectors(r.sh[i], r.hand[i]).multiplyScalar(0.5).addScaledVector(t3, bend); this.skirt(r.el[i], C, b, S, hy, 0.05, 0);
-      const F = r.foot[i], k = b.hip / 0.42; F.p.set(o[f] * b.tx, o[f + 1] * (0.6 + 0.4 * k) + air + Math.max(0, fp) * 0.07, o[f + 2]).applyMatrix4(root); F.q.copy(rq).multiply(qa.setFromEuler(e1.set(fp, s * 0.12, 0, 'XYZ')));
-      r.hp[i].set(s * 0.115 * b.tx, -0.06, 0).applyQuaternion(r.hips.q).multiply(ONE).add(r.hips.p);
-      t1.set(0, 0.09, 0).applyQuaternion(F.q).add(F.p); t2.subVectors(t1, r.hp[i]); const ll = t2.length(), sg = (b.hip - 0.15) / 2, hf = Math.min(ll / 2, sg), bd = Math.sqrt(Math.max(1e-5, sg * sg - hf * hf)); t3.set(s * 0.15, 0.1, 1).applyQuaternion(r.hips.q); t2.divideScalar(ll || 1); t3.addScaledVector(t2, -t3.dot(t2)).normalize(); r.kn[i].addVectors(t1, r.hp[i]).multiplyScalar(0.5).addScaledVector(t3, bd);
+      elbow(s, hyy, hz, t3).applyQuaternion(r.chest.q); t2.divideScalar(len || 1); t3.addScaledVector(t2, -t3.dot(t2)).normalize(); r.el[i].addVectors(r.sh[i], r.hand[i]).multiplyScalar(0.5).addScaledVector(t3, bend); this.skirt(r.el[i], C, b, S, hy, 0.05, 0);
+      r.hp[i].set(s * 0.115 * b.tx, -0.06, 0).applyQuaternion(r.hips.q).add(r.hips.p);
+      // a foot never comes up so high that the leg folds away to nothing: that is where knees would pop
+      const F = r.foot[i], k = b.hip / 0.42, top = r.hp[i].y - (a.y ?? 0) - 0.09 - (b.hip - 0.15) * 0.42, up = o[f + 1] * (0.6 + 0.4 * k) + air + Math.max(0, fp) * 0.07, over = up - top;
+      F.p.set(o[f] * b.tx, Math.max(0, over > -0.05 ? top - 0.05 * Math.exp(-(over + 0.05) / 0.05) : up), o[f + 2]).applyMatrix4(root); F.q.copy(rq).multiply(qa.setFromEuler(e1.set(fp, s * 0.12, 0, 'XYZ')));
+      t1.set(0, 0.09, 0).applyQuaternion(F.q).add(F.p); t2.subVectors(t1, r.hp[i]); const ll = t2.length(), sg = (b.hip - 0.15) / 2, hf = Math.min(ll / 2, sg), bd = Math.sqrt(Math.max(1e-5, sg * sg - hf * hf)); t2.divideScalar(ll || 1); t3.set(-1, 0, 0).applyQuaternion(r.hips.q).cross(t2).addScaledVector(X.set(s, 0, 0).applyQuaternion(r.hips.q), 0.14); /* a hinge, so the knee never pops to the side when the foot swings past it */ t3.addScaledVector(t2, -t3.dot(t2)).normalize(); r.kn[i].addVectors(t1, r.hp[i]).multiplyScalar(0.5).addScaledVector(t3, bd);
     }
   }
   private write(r: Pose3, kind: number) {
@@ -184,7 +195,8 @@ export class Rig {
       const s = i ? -1 : 1, a = i ? B.armR : B.armL, t = i ? B.thighR : B.thighL, seg = SEG * b.arm, sg = (b.hip - 0.15) / 2, pole = v().fromArray(POLE(s)).applyQuaternion(r.chest.q);
       { t2.subVectors(r.hand[i], r.sh[i]).normalize(); t3.subVectors(r.el[i], r.sh[i]); t3.addScaledVector(t2, -t3.dot(t2)); const k = Math.min(1, t3.length() / 0.05); pole.normalize().multiplyScalar(1 - k * 0.8).addScaledVector(t3.normalize(), k); }
       limb(a, r.sh[i], r.el[i], pole, seg); limb(a + 1, r.el[i], r.hand[i], pole, seg); t2.subVectors(r.hand[i], r.el[i]).normalize().multiplyScalar(seg).add(r.hand[i]); limb(a + 2, r.hand[i], t2, pole, seg, this.hand[i]);
-      const fw = v().set(0, 0, 1).applyQuaternion(r.hips.q); t3.set(0, 0.09, 0).applyQuaternion(r.foot[i].q).add(r.foot[i].p); const ank = t3.clone(); limb(t, r.hp[i], r.kn[i], fw, sg); limb(t + 1, r.kn[i], ank, fw, sg); put(t + 2, m.compose(r.foot[i].p, r.foot[i].q, ONE));
+      const side = v().set(-1, 0, 0).applyQuaternion(r.hips.q), hinge = (a: V3, c: V3) => v().crossVectors(side, v().subVectors(c, a)); t3.set(0, 0.09, 0).applyQuaternion(r.foot[i].q).add(r.foot[i].p); const ank = t3.clone(); limb(t, r.hp[i], r.kn[i], hinge(r.hp[i], r.kn[i]), sg); limb(t + 1, r.kn[i], ank, hinge(r.kn[i], ank), sg); // about the hip axis: a shin kicked up behind must not spin round
+      put(t + 2, m.compose(r.foot[i].p, r.foot[i].q, ONE));
     }
   }
 }
