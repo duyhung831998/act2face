@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Sim, RULES } from '../src/shared/sim.ts';
 import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, free, inPit, inWet, lineClear, DROPS, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
 import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input, ITEM, ZIP } from '../src/shared/motion.ts';
-import { decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
+import { ASKS, decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
 
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
 function room(seed = 1) {
@@ -140,16 +140,30 @@ test('with a sign on the back, even the guard can be shoved over', () => {
   play(sim, 12, [[a, (i) => ({ act: i ? 0 : ACT.PUSH })]]); assert.equal(g.mode, MODE.FALL);
 });
 
-test('a question needs the right key in time', () => {
-  for (const right of [true, false]) {
-    const { sim, guard, actors, snaps } = started(), a = actors[0], g = guard.ent!;
+test('the guard picks the question, and it takes its own three keys in order', () => {
+  for (let ask = 1; ask <= 4; ask++) for (const slip of [-1, 0, 2]) {
+    const { sim, guard, actors, snaps } = started(), a = actors[0], g = guard.ent!, keys = ASKS[ask].keys;
     clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI);
-    play(sim, 6, [[guard, (i) => ({ act: i ? 0 : ACT.ASK })]]);
-    assert.equal(a.ent!.mode, MODE.ASKED); const key = a.ent!.prompt!.key; assert.equal(snaps.get(a.pid)!.key, key);
-    play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.REPLY + (right ? key : (key % 4) + 1) })]]);
-    assert.equal(a.ent!.mode, right ? MODE.WAVE + key - 1 : MODE.FLUB);
-    play(sim, 3, [[guard, (i) => ({ act: i ? 0 : ACT.ASK })]]); assert.ok(guard.askCool > 5, 'asking has a cooldown');
+    play(sim, 6, [[guard, (i) => ({ act: i ? 0 : ACT.ASK + ask })]]); assert.equal(a.ent!.mode, MODE.ASKED);
+    for (let n = 0; n < 3; n++) {
+      if (a.ent!.mode !== MODE.ASKED) break;
+      play(sim, 2, []); const s = snaps.get(a.pid)!; assert.deepEqual([s.asked, s.step, s.key], [ask, n, keys[n]]); assert.equal(snaps.get(guard.pid)!.asked, 0);
+      play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.REPLY + (n === slip ? (keys[n] % 4) + 1 : keys[n]) })]]);
+    }
+    assert.equal(a.ent!.mode, slip < 0 ? MODE.WAVE + ask - 1 : MODE.FLUB);
   }
+});
+test('too slow is wrong too, and the guard has to wait before asking again', () => {
+  const { sim, guard, actors } = started(), a = actors[0], g = guard.ent!, ask = () => play(sim, 3, [[guard, (i) => ({ act: i ? 0 : ACT.ASK + 2 })]]);
+  clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI); ask(); assert.equal(a.ent!.mode, MODE.ASKED);
+  play(sim, Math.round(RULES.askTime * 30) - 6, []); assert.equal(a.ent!.mode, MODE.ASKED, 'held until time is up'); play(sim, 6, []); assert.equal(a.ent!.mode, MODE.FLUB);
+  play(sim, 60, []); ask(); assert.notEqual(a.ent!.mode, MODE.ASKED); assert.ok(guard.askCool > 5);
+  play(sim, RULES.askCool * 30, []); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI); ask(); assert.equal(a.ent!.mode, MODE.ASKED);
+});
+test('computer shoppers do what they are asked, now and then not', () => {
+  const { sim, guard } = started(), g = guard.ent!, n = sim.ents.find((e) => !e.pid && !e.guard)!; let good = 0, bad = 0; const took: number[] = [];
+  for (let i = 0; i < 60; i++) { clear(sim); sim.time = 200; guard.askCool = 0; put(g, 11, 12.5, 0); put(n, 11, 13.9, Math.PI); n.mode = MODE.FREE; g.mode = MODE.FREE; const want = 1 + (i % 4); play(sim, 2, [[guard, (k) => ({ act: k ? 0 : ACT.ASK + want })]]); assert.equal(n.mode, MODE.ASKED); let t = 0; while (n.mode === MODE.ASKED) { play(sim, 1, []); t++; } took.push(t / 30); if (n.mode === MODE.WAVE + want - 1) good++; else { assert.equal(n.mode, MODE.FLUB); bad++; } }
+  assert.ok(good > 40 && bad > 0, `${good} right, ${bad} wrong`); assert.ok(Math.min(...took) > 0.9 && Math.max(...took) < 3);
 });
 
 test('enough mischief opens the doors, and walking out wins', () => {
@@ -391,7 +405,7 @@ test('seven people play with two guards, who work side by side', () => {
 });
 
 test('snapshots survive the trip and bad packets are ignored', () => {
-  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, ask: 9, pass: 2, watched: true, wait: 42, dressed: true, ack: 70000,
+  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, asked: 3, step: 2, ask: 9, pass: 2, watched: true, wait: 42, dressed: true, ack: 70000,
     self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2, item: 5, zip: 240 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x1ff }] };
   const d = decodeSnap(encodeSnap(s)); assert.ok(Math.abs(d.progress - 0.2) < 0.003); assert.deepEqual({ ...d, progress: 0.2 }, s);
   assert.equal(decodeInputs(new ArrayBuffer(3)), null);

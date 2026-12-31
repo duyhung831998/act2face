@@ -44,7 +44,8 @@ export const scenes = {
   // --- guard's side ---
   gdesk: { set: () => { const g = __sim.players[0].ent; g.x = 21.4; g.z = 12.6; g.mode = 0; g.yaw = 1.57; __game.cam(1.9, 0.35); }, t: 0.6 },
   gtarget: { set: () => { const g = __sim.players[0].ent, n = __sim.ents.find((q) => !q.pid && !q.guard); g.x = 8; g.z = 12.5; n.x = 9.4; n.z = 12.5; n.vx = n.vz = 0; n.brain.stop(400); g.yaw = 1.57; __game.cam(1.57, 0.2); }, t: 0.5 },
-  gask: { set: () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE' })); }, t: 1.0 },
+  gmenu: { set: () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE' })); }, t: 0.4 },
+  gask: { set: () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'Digit2' })); }, t: 1.0, after: () => ({ asked: __sim.ents.filter((e) => e.prompt).map((e) => [e.prompt.ask, e.mode]), cool: __sim.players[0].askCool }) },
   greply: { set: () => 0, t: 1.1 },
   galarm: { set: () => { __sim.finish(6, __sim.players[1], __sim.players[1].ent); }, t: 5 },
   gwhistle: { set: () => { const g = __sim.players[0].ent, n = __sim.ents.find((q) => !q.pid && !q.guard); n.x = g.x + 1.2 * Math.sin(g.yaw); n.z = g.z + 1.2 * Math.cos(g.yaw); n.mode = 0; n.prompt = null; dispatchEvent(new KeyboardEvent('keydown', { code: 'Space' })); }, t: 2.2 },
@@ -70,4 +71,8 @@ export const scenes = {
   decoys: { set: () => { const e = __sim.players[0].ent; Object.assign(e, { x: 10.6, z: 11.2, yaw: 2.6 }); __game.cam(2.9, 0.3); }, t: 0.8 },
   waits: { set: () => { const s = __sim, e = s.players[0].ent; s.nextEvent = 1e9; e.item = 0; e.pocket = s.tickNo + 24 * 30; Object.assign(e, { x: 11, z: 12.4, vx: 0, vz: 0, mode: 0 }); s.things = [{ id: 900, k: 3, x: 11, z: 13.2 }]; s.sendWorld(); __game.cam(0, 0.4); }, t: 0.7 },
   dressed: { set: () => { const e = __sim.players[0].ent; e.dressed = true; Object.assign(e, { x: -21.5, z: 2, yaw: -1.57 }); __game.cam(-1.57, 0.4); }, t: 0.7 },
+  // the guard asks you: three keys, pressed for real
+  asked0: { set: () => { const s = __sim, e = s.players[0].ent, g = s.guard.ent; s.nextEvent = 1e9; s.ents.forEach((q) => { if (q !== e && q !== g && Math.hypot(q.x - 11, q.z - 13) < 3) q.z = -13; }); Object.assign(e, { x: 11, z: 12.4, vx: 0, vz: 0, mode: 0, yaw: 0 }); Object.assign(g, { x: 11, z: 13.9, vx: 0, vz: 0, yaw: Math.PI, mode: 0 }); s.ask(g, 1); __game.cam(2.6, 0.25); }, t: 0.4 },
+  asked1: { set: () => { for (const c of ['Digit1', 'Digit3']) { dispatchEvent(new KeyboardEvent('keydown', { code: c })); dispatchEvent(new KeyboardEvent('keyup', { code: c })); } }, t: 0.3, after: () => __sim.players[0].ent.prompt },
+  asked2: { set: () => { dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit4' })); }, t: 0.4, after: () => __sim.players[0].ent.mode },
 };

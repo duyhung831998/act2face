@@ -13,7 +13,7 @@ import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
 import { announce, chatter, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
 import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
-import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
+import { ASKS, encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
 import { RIM, RIM_AT, type Rims } from './outline.ts';
 import { icon, ITEMS, Things } from './items.ts';
 import { crateAt, CRATES, FITTING, BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
@@ -100,7 +100,6 @@ function phaseChanged(ph: number) {
   if (ph === PHASE.LOBBY) { fresh(); world.reset(); things.reset(); slipped.clear(); }
   if (ph === PHASE.REVEAL) { queue = [...clips].sort((a, b) => +b.wrong - +a.wrong).slice(0, 2); camT = 0; follow = -1; choice = null; }
 }
-const KEYNAME = ['', 'vẫy tay', 'cúi chào', 'giơ ngón cái', 'nhún vai'];
 function keep(m: Fx, text: string, wrong: boolean) {
   const was = ents; setTimeout(() => { if (time.frames.length > 30 && state && isLive(state.phase) || state?.phase === PHASE.REVEAL) clips.push({ frames: time.frames.slice(-54), ents: was, x: m.x, z: m.z, text, wrong }); }, wrong ? 1500 : 60);
 }
@@ -115,7 +114,7 @@ function fx(m: Fx) {
     case 'alarm': sfx.alarm(); banner(`${STATIONS[m.n!].area}: ${STATIONS[m.n!].alarm}`, 'bad'); pins.push({ x, z, text: STATIONS[m.n!].area, until: now + 16 }); break;
     case 'caught': sfx.caught(); banner(`${m.text} đã bị tóm!`, g ? 'good' : 'bad'); keep(m, `${m.text} bị tóm`, false); break;
     case 'scold': sfx.scold(x, z); banner(g ? 'Bắt nhầm khách rồi!' : 'Bảo vệ bắt nhầm khách!', g ? 'bad' : 'good'); keep(m, 'Bắt oan khách vô tội', true); break;
-    case 'ask': sfx.ask(x, z); if (g) banner(`Khách phải ${KEYNAME[m.n!]}. Nhìn kỹ nhé!`); break;
+    case 'ask': sfx.ask(x, z); if (g) banner(`Khách phải ${ASKS[m.n!].name.toLowerCase()}. Nhìn kỹ nhé!`); break;
     case 'reply': sfx.reply(x, z, !!m.n, 220 + ((m.b ?? 0) * 37) % 160); break;
     case 'pass': sfx.pass(x, z); if (m.b === selfId) banner('Bạn đang ôm con gà!'); break;
     case 'pick': sfx.pick(x, z); if (m.b === selfId) banner(`${ITEMS[m.n!].name}: ${ITEMS[m.n!].tip}`); break;
@@ -234,8 +233,8 @@ function show(what: string) {
   overlay = what; const o = $('over'); o.hidden = !what; if (!what) return;
   document.exitPointerLock?.();
   if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá, viền xanh là đồ nhặt, cửa kho, phòng thử và bàn camera. Chạy thì phải nhìn đường: đâm vào người là cả hai cùng ngã, húc vào kệ là ngã và hàng đổ đầy sàn. Riêng bảo vệ chỉ khựng lại.</p><div class="cols">
-    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách không bao giờ chạy, hay dừng lại ngắm đồ, nên ai chạy là lộ ngay.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
-    <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
+    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách không bao giờ chạy, hay dừng lại ngắm đồ, nên ai chạy là lộ ngay.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng ba phím theo thứ tự, trong hơn 3 giây. ${ASKS.slice(1).map((a) => `${a.name} ${a.keys.join('-')}`).join(', ')}. Mấy chuỗi này không bao giờ đổi, thuộc rồi thì bấm nhanh hơn.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
+    <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')}, rồi chọn bắt khách làm gì. Ai làm sai thì đáng nghi. Hỏi xong phải đợi 15 giây mới hỏi tiếp được.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
     <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Dùng xong phải đợi 30 giây mới nhặt được món mới. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
     <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo, mỗi vòng một lần. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
@@ -323,6 +322,8 @@ function ui() {
 
 // ---------- controls ----------
 const down = new Set<string>();
+/** Keys typed so far in answer to the guard, shown at once rather than after the round trip. */
+let typed: number[] = [], replies: number[] = [], asking = false;
 let act = 0, camYaw = Math.PI, camPitch = 0.3, drag = false, tv = 0, follow = -1, camT = 0;
 const canAct = () => link && state && $('draw').hidden && state.phase !== PHASE.LOBBY && state.phase !== PHASE.FINAL && !overlay;
 const watching = () => amGuard() && pred.body?.mode === MODE.WATCH;
@@ -335,14 +336,18 @@ addEventListener('keydown', (e) => {
   if (e.repeat || !canAct()) return;
   down.add(e.code);
   const n = Number(/^(?:Digit|Numpad)([1-5])$/.exec(e.code)?.[1] ?? 0), g = amGuard();
-  if (n) act = snap?.key && n < 5 ? ACT.REPLY + n : n === 5 ? (isLive(state!.phase) ? 0 : ACT.DANCE) : n;
+  if (n && n < 5 && snap?.key) { // a fast hand may press two keys between two ticks
+    if (!snap.asked) act = ACT.REPLY + n;
+    else if (typed.length < 3 && typed.every((t, i) => t === ASKS[snap!.asked].keys[i])) { typed.push(n); replies.push(n); sfx.beep(n === ASKS[snap.asked].keys[typed.length - 1]); }
+  } else if (n && n < 5 && asking) { if (snap?.target && snap.target < PROMPT.STATION && snap.target !== PROMPT.DESK) { act = ACT.ASK + n; asking = false; } else sfx.beep(false); }
+  else if (n) act = n === 5 ? (isLive(state!.phase) ? 0 : ACT.DANCE) : n;
   if (e.code === 'KeyF') act = ACT.PUSH;
   if (e.code === 'KeyQ' && !g) act = ACT.PASS;
   if (e.code === 'KeyR' && !MAU) act = ACT.USE;
   if (e.code === 'KeyE' && g) {
     if (watching()) tv = (tv + 1) % CCTV.length;
     else if (snap?.target === PROMPT.DESK) act = ACT.WATCH;
-    else if (snap && snap.ask > 0) { sfx.beep(false); } else act = ACT.ASK;
+    else if (snap && snap.ask > 0) { sfx.beep(false); } else if (asking || snap?.target) { asking = !asking; sfx.beep(); }
   }
   if (e.code === 'Space' && g) act = ACT.WHISTLE;
   if (MAU && e.code === 'KeyR' && !e.repeat) MAU.trip(me);
@@ -369,7 +374,7 @@ function readInput(): Input {
   const f = +held('KeyW', 'ArrowUp') - +held('KeyS', 'ArrowDown'), r = +held('KeyD', 'ArrowRight') - +held('KeyA', 'ArrowLeft');
   let mx = 0, mz = 0;
   if (f || r) { const a = camYaw + Math.atan2(-r, f); mx = Math.round(Math.sin(a) * 127); mz = Math.round(Math.cos(a) * 127); }
-  const i = { mx, mz, btn: (held('ShiftLeft', 'ShiftRight') ? BTN_RUN : 0) | (held('KeyE') && !amGuard() ? BTN_WORK : 0), act };
+  const i = { mx, mz, btn: (held('ShiftLeft', 'ShiftRight') ? BTN_RUN : 0) | (held('KeyE') && !amGuard() ? BTN_WORK : 0), act: act || (replies.length ? ACT.REPLY + replies.shift()! : 0) };
   act = 0; return i;
 }
 const mates = () => (state?.players ?? []).filter((x) => x.ent && x.pid !== me && actors.has(x.ent) && !x.guard);
@@ -457,7 +462,8 @@ function hud(now: number) {
     if (s.pass) h += `<br>${chip(`${k('Q')} ${s.pass === 1 ? 'Dúi con gà cho người này' : 'Lấy con gà'}`)}`;
   } else if (live && self && g) {
     if (watching()) h = chip(`${k('E')} đổi camera, ${k('WASD')} rời bàn`); else if (s.target === PROMPT.DESK) h = chip(`${k('E')} Xem camera an ninh`);
-    else if (s.target) h = chip(`${s.ask > 0 ? `Hỏi thăm sau ${s.ask} giây` : `${k('E')} Hỏi thăm`} &nbsp; ${k('Chuột trái')} Bắt`);
+    else if (asking) h = `<div class="asks"><p>${s.target ? 'Bắt khách làm gì?' : 'Lại gần một vị khách'}</p>${ASKS.slice(1).map((a, i) => `<span>${k(String(i + 1))}${a.name}</span>`).join('')}<small>${k('E')} Thôi</small></div>`;
+    else { const cool = s.ask > 0 ? `Hỏi thăm lại sau ${s.ask} giây` : ''; if (s.target) h = chip(`${cool || `${k('E')} Hỏi thăm`} &nbsp; ${k('Chuột trái')} Bắt`); else if (cool) h = chip(cool); }
   } else if (ph === PHASE.PREP && !g) h = chip('Bạn là người có vòng trắng dưới chân. Đi đứng như mọi vị khách khác!');
   const body = pred.body, boxed = body?.mode === MODE.BOX;
   if (live && self && body && !watching()) {
@@ -473,7 +479,9 @@ function hud(now: number) {
   if (ev) { put('event', `<b>${ev.name}</b><span>${s.evWarn ? 'Chuẩn bị…' : g ? 'Khách máy làm theo hết. Ai làm khác là người thật!' : ev.actor}</span><div class="bar"><i></i></div>`); ($('event').querySelector('.bar i') as HTMLElement).style.width = `${s.evWarn ? 100 : Math.min(100, (s.evT / evTotal) * 100)}%`; }
   $('event').classList.toggle('warn', s.evWarn);
   // answer, quick!
-  $('qte').hidden = !s.key || g; if (s.key && !g) { if (s.key !== lastKey) sfx.prompt(); const kind = self && modes.get(selfId) === MODE.ASKED ? `để ${KEYNAME[s.key]}` : s.ev === EV.DANCE ? 'để nhảy theo' : 'để tạo dáng'; put('qte', `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="c" cx="60" cy="60" r="52" pathLength="100"/></svg><b>${s.key}</b><span>${kind}</span>`); ($('qte').querySelector('.c') as SVGElement).style.strokeDashoffset = String(100 - s.keyT * 100); }
+  if (!s.asked) { typed = []; replies = []; } if (asking && (!g || !live || s.ask > 0 || watching() || pred.body?.mode === MODE.FALL)) asking = false;
+  $('qte').hidden = !s.key || g; if (s.asked && !g) { if (!lastKey) sfx.prompt(); const a = ASKS[s.asked], n = Math.max(s.step, typed.length); put('qte', `<div class="seq"><p>Bảo vệ bắt bạn ${a.name.toLowerCase()}!</p>${a.keys.map((q, i) => `<b class="${i < n ? (i < typed.length && typed[i] !== q ? 'no' : 'ok') : i === n ? 'now' : ''}">${q}</b>`).join('')}<div class="bar"><i></i></div></div>`); ($('qte').querySelector('.bar i') as HTMLElement).style.width = `${s.keyT * 100}%`; }
+  else if (s.key && !g) { if (s.key !== lastKey) sfx.prompt(); const kind = s.ev === EV.DANCE ? 'để nhảy theo' : 'để tạo dáng'; put('qte', `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="c" cx="60" cy="60" r="52" pathLength="100"/></svg><b>${s.key}</b><span>${kind}</span>`); ($('qte').querySelector('.c') as SVGElement).style.strokeDashoffset = String(100 - s.keyT * 100); }
   lastKey = s.key;
   $('watched').hidden = !(s.watched && live && !g);
   $('cctv').hidden = !watching(); if (watching()) put('cctv', `<b>CAM ${tv + 1}</b><span>${CCTV[tv].name}</span><i>REC</i>`);

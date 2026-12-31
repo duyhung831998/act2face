@@ -18,7 +18,8 @@ export const MODE = {
   BOX: 41, DRINK: 42, PICK: 43, LAY: 44,
 } as const;
 /** 1-4 are the acting poses. */
-export const ACT = { NONE: 0, PUSH: 5, WHISTLE: 6, DANCE: 7, PASS: 8, ASK: 9, WATCH: 10, USE: 11, REPLY: 12 } as const;
+export const ACT = { NONE: 0, PUSH: 5, WHISTLE: 6, DANCE: 7, PASS: 8, WATCH: 10, USE: 11, /** +1..4 the key pressed */ REPLY: 12, /** +1..4 which of the ASKS */ ASK: 20 } as const;
+export const isAsk = (act: number) => act > ACT.ASK && act <= ACT.ASK + 4;
 export const BTN_RUN = 1, BTN_WORK = 2;
 export const isWork = (m: number) => m >= MODE.GRAB && m <= MODE.STASH;
 
@@ -37,7 +38,7 @@ export const isFast = (b: { zip: number }, guard: boolean) => b.zip > (guard ? 0
 /** Timed modes run out after modeT ticks. */
 export const LEN: Record<number, number> = {
   [MODE.FALL]: 54, [MODE.PUSH]: 24, [MODE.WHISTLE]: 20, [MODE.SCOLDED]: 90, [MODE.CAUGHT]: 75, [MODE.ANGRY]: 90,
-  [MODE.ASK]: 34, [MODE.ASKED]: 60, [MODE.WAVE]: 38, [MODE.BOW]: 38, [MODE.THUMB]: 38, [MODE.SHRUG]: 38, [MODE.FLUB]: 46,
+  [MODE.ASK]: 34, [MODE.ASKED]: 130, [MODE.WAVE]: 38, [MODE.BOW]: 38, [MODE.THUMB]: 38, [MODE.SHRUG]: 38, [MODE.FLUB]: 46,
   [MODE.STEP1]: 40, [MODE.STEP2]: 40, [MODE.STEP3]: 40, [MODE.STEP4]: 40, [MODE.GIVE]: 18, [MODE.TAKE]: 22, [MODE.DOOR]: 44,
   [MODE.BOX]: 600, [MODE.DRINK]: 22, [MODE.PICK]: 13, [MODE.LAY]: 16,
 };
@@ -67,7 +68,7 @@ export function stepBody(b: Body, inp: Input, guard: boolean): { x: number; z: n
       b.item = 0;
     } else if (inp.act === ACT.PUSH && !guard) setMode(b, MODE.PUSH);
     else if (inp.act === ACT.WHISTLE && guard) setMode(b, MODE.WHISTLE);
-    else if (inp.act === ACT.ASK && guard) setMode(b, MODE.ASK);
+    else if (isAsk(inp.act) && guard) setMode(b, MODE.ASK);
     else if (moving) b.mode = MODE.FREE; // walking cancels any pose
     else if (inp.act >= 1 && inp.act <= 4) b.mode = inp.act;
     else if (inp.act === ACT.DANCE) b.mode = MODE.DANCE;
