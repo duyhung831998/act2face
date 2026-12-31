@@ -10,13 +10,13 @@ export const RULES = {
   crowd: 46, maxPlayers: 7, twoGuards: 7, dollPoints: 3, holdSeat: 20 * 30, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
   quota: (actors: number) => [0, 3, 4, 5, 6][Math.min(4, actors)],
   whistles: (actors: number) => actors + 2,
-  whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 10, askTime: 1.7, npcFlub: 0.12, doorCool: 20, dressCool: 30,
+  whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 10, askTime: 1.7, npcFlub: 0.12, doorCool: 20, itemCool: 30,
   firstEvent: 30, eventGap: 38,
   pickRange: 1.15, lampRange: 7, lamp: 240, ink: 450, peelLife: 45 * 30, peels: 8,
 };
 /** What lies about in the shop: how many at once, and seconds until a taken one is replaced. */
 const STOCK: { k: number; n: number; again: number; first: number }[] = [
-  { k: ITEM.BANANA, n: 3, again: 14, first: 0 }, { k: ITEM.BOX, n: 2, again: 16, first: 0 }, { k: ITEM.SODA, n: 2, again: 16, first: 0 }, { k: ITEM.COFFEE, n: 1, again: 28, first: 8 }, { k: ITEM.LAMP, n: 1, again: 50, first: 35 },
+  { k: ITEM.BANANA, n: 2, again: 35, first: 0 }, { k: ITEM.BOX, n: 1, again: 40, first: 0 }, { k: ITEM.SODA, n: 1, again: 40, first: 0 }, { k: ITEM.COFFEE, n: 1, again: 60, first: 20 }, { k: ITEM.LAMP, n: 1, again: 90, first: 45 },
 ];
 /** Which animation goes with which piece of mischief. */
 const WORK_MODE = [MODE.GRAB, MODE.CRABS, MODE.TAGS, MODE.EAT, MODE.LIFT, MODE.DIAL, MODE.PULL, MODE.STICK];
@@ -25,12 +25,13 @@ interface Prompt { key: number; t: number; len: number; kind: 'ask' | 'dance' | 
 interface Ent extends Body {
   id: number; look: Look; guard: boolean; pid: number; brain: Brain; sx: number; sz: number; tx: number; tz: number;
   chicken: boolean; cheeks: number; prompt: Prompt | null; sticker: boolean; star: boolean; goneT: number; dress: boolean;
+  /** One change of clothes a round, for shoppers too, so changing twice gives nobody away. */ dressed: boolean; /** No new thing in the pocket before this tick. */ pocket: number;
   /** Not knocked over again before this tick. */ steady: number;
   /** ticks of stain left on the hands, ticks of lamp left, and whether a lamp shows the stain right now */ ink: number; lamp: number; lit: boolean;
 }
 interface Player {
   pid: number; token: string; goneAt: number; name: string; score: number; bot: boolean; online: boolean; caught: boolean; escaped: boolean; late: boolean; guard: boolean;
-  ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean; working: boolean; hands: boolean; askCool: number; doorAt: number; dressAt: number;
+  ent: Ent | null; queue: { seq: number; inp: Input }[]; last: Input; ack: number; primed: boolean; working: boolean; hands: boolean; askCool: number; doorAt: number;
   mission: number; missionAt: number; chase: Ent | null; react: number; helps: boolean;
   secret: Secret | null; stats: Stats; heat: number;
 }
@@ -112,7 +113,7 @@ export class Sim {
   private newToken() { return Array.from({ length: 4 }, () => Math.floor(this.rng() * 1e9).toString(36)).join(''); }
   private addPlayer(name: string, bot: boolean): Player {
     const p: Player = { pid: this.nextPid++, token: this.newToken(), goneAt: 0, name, score: 0, bot, online: !bot,
-      caught: false, escaped: false, late: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, hands: false, askCool: 0, doorAt: 0, dressAt: 0,
+      caught: false, escaped: false, late: false, guard: false, ent: null, queue: [], last: IDLE_INPUT, ack: 0, primed: false, working: false, hands: false, askCool: 0, doorAt: 0,
       mission: -1, missionAt: 0, chase: null, react: 0, helps: false, secret: null, stats: newStats(), heat: 0 };
     this.players.push(p);
     return p;
@@ -184,7 +185,7 @@ export class Sim {
     return { kind, shirt, extra: Math.floor(r() * 5), pattern: 0, skirt: r() < 0.22, gait: Math.floor(r() * 5) };
   }
   private spawn(at: { x: number; z: number; yaw: number }, look: Look, guard = false, pid = 0): Ent {
-    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0, ink: 0, steady: 0, lamp: 0, lit: false, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
+    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0, ink: 0, steady: 0, dressed: false, pocket: 0, lamp: 0, lit: false, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
       chicken: false, cheeks: 0, prompt: null, sticker: false, star: false, goneT: 0, dress: false, brain: new Brain(Math.floor(this.rng() * 150)) };
     this.ents.push(e);
     return e;
@@ -230,7 +231,7 @@ export class Sim {
     let k = 0, posts = 0;
     const add = (pid: number, guard: boolean) => { this.nextId = ids.pop()!; return this.spawn(guard ? { ...GUARD_SPAWN, z: GUARD_SPAWN.z - 1.3 * posts++ } : place(), looks[k++ % looks.length], guard, pid); };
     for (const p of this.players) {
-      p.guard = duty.includes(p.pid); p.askCool = 0; p.caught = p.escaped = p.late = false; p.queue = []; p.primed = false; p.chase = null; p.mission = -1; p.helps = false; p.working = false; p.doorAt = p.dressAt = 0;
+      p.guard = duty.includes(p.pid); p.askCool = 0; p.caught = p.escaped = p.late = false; p.queue = []; p.primed = false; p.chase = null; p.mission = -1; p.helps = false; p.working = false; p.doorAt = 0;
       p.missionAt = this.tickNo + 30 * (16 + this.rng() * 40); p.stats = newStats(); p.heat = 0;
       p.ent = add(p.pid, p.guard);
     }
@@ -397,7 +398,7 @@ export class Sim {
       }
     }
     if (this.tickNo >= p.doorAt && !e.chicken && DOORS.some((d) => dist(e, d) < 1.0)) return PROMPT.DOOR;
-    if (this.tickNo >= p.dressAt && dist(e, FITTING) < 1.0) return PROMPT.DRESS;
+    if (!e.dressed && dist(e, FITTING) < 1.0) return PROMPT.DRESS;
     return -1;
   }
   private mischief(p: Player, e: Ent, inp: Input) {
@@ -411,7 +412,7 @@ export class Sim {
     const still = !isFrozen(e.mode) && Math.hypot(e.vx, e.vz) < 0.35;
     const o = press && still ? this.option(p, e) : -1;
     if (o === PROMPT.DOOR) { if (edge) this.enterDoor(p, e); return; }
-    if (o === PROMPT.DRESS) { if (edge) { p.dressAt = this.tickNo + RULES.dressCool * 30; this.changeClothes(e); } return; }
+    if (o === PROMPT.DRESS) { if (edge) this.changeClothes(e); return; }
     if (o === PROMPT.DROP) {
       e.mode = MODE.STASH; this.work[0] += DT / 1.2;
       if (this.work[0] >= 1) { e.chicken = false; e.load = 0; this.chicken = 2; this.finish(ST.CHICKEN, p, e); this.sendWorld(); }
@@ -472,7 +473,7 @@ export class Sim {
   }
   /** Fitting room: in with one outfit, out with another. Ordinary shoppers do it too. */
   private changeClothes(e: Ent) {
-    e.yaw = FITTING.yaw; e.vx = e.vz = 0; setMode(e, MODE.DOOR); e.goneT = 44; e.dress = true;
+    e.yaw = FITTING.yaw; e.vx = e.vz = 0; setMode(e, MODE.DOOR); e.goneT = 44; e.dress = e.dressed = true;
     this.all({ t: 'fx', kind: 'dress', x: FITTING.x, z: FITTING.z });
   }
   private leaveDoor(e: Ent) {
@@ -492,6 +493,7 @@ export class Sim {
     const fx = (kind: 'sip' | 'hic' | 'box' | 'unbox' | 'lamp') => this.all({ t: 'fx', kind, x: e.x, z: e.z, b: e.id });
     if (e.ink > 0) e.ink--;
     if (e.lamp > 0) e.lamp--;
+    if (had && !e.item) e.pocket = this.tickNo + RULES.itemCool * 30; // used it: a while before the next one
     if (had === ITEM.LAMP && !e.item) { e.lamp = RULES.lamp; fx('lamp'); }
     if (e.mode !== before) { if (e.mode === MODE.DRINK) fx('sip'); if (e.mode === MODE.BOX) fx('box'); if (before === MODE.BOX) fx('unbox'); }
     if (!e.guard && e.zip > 0 && e.zip <= ZIP.HIC && e.zip % 38 === 0 && !e.goneT) fx('hic');
@@ -510,6 +512,7 @@ export class Sim {
     }
   }
   private inReach(e: Ent) {
+    if (this.tickNo < e.pocket) return null;
     let best: Thing | null = null, bd = RULES.pickRange;
     for (const t of this.things) { const d = dist(t, e); if (d < bd && forGuard(t.k) === e.guard) { bd = d; best = t; } }
     return best;
@@ -544,7 +547,7 @@ export class Sim {
       this.errand = this.tickNo + 30 * (7 + this.rng() * 7);
       const t = this.things.filter((q) => !forGuard(q.k));
       if (t.length) {
-        const to = pick(t, this.rng), who = this.ents.filter((e) => { const p = this.owner(e); return !e.guard && !e.item && !e.goneT && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.load && dist(e, to) < 13 && (!p || (!p.online && p.mission < 0 && !p.helps)); });
+        const to = pick(t, this.rng), who = this.ents.filter((e) => { const p = this.owner(e); return !e.guard && !e.item && this.tickNo >= e.pocket && !e.goneT && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.load && dist(e, to) < 13 && (!p || (!p.online && p.mission < 0 && !p.helps)); });
         if (who.length) { const e = pick(who, this.rng); this.taken.delete(e.brain.spot); e.brain.spot = -1; e.brain.go(e, { x: to.x, z: to.z, yaw: e.yaw }); }
       }
     }
@@ -818,7 +821,7 @@ export class Sim {
       if (!br.goal || br.arrived) br.go(e, { x: EXIT.x0 + 0.6 + r() * (EXIT.x1 - EXIT.x0 - 1.2), z: 16.4, yaw: 0 });
       return br.follow(e);
     }
-    if (!this.event.id && br.arrived && br.wait === 45 && dist(e, FITTING) < 0.7 && r() < 0.6 && !this.ents.some((n) => n.dress)) { this.changeClothes(e); return IDLE_INPUT; }
+    if (!this.event.id && !e.dressed && br.arrived && br.wait === 45 && dist(e, FITTING) < 0.7 && r() < 0.6 && !this.ents.some((n) => n.dress)) { this.changeClothes(e); return IDLE_INPUT; }
     if (!ev.id || this.phase !== PHASE.PLAY) return shopper(br, e, this.taken, r);
     // everybody does as the loudspeaker says, so whoever does not is a person
     const go = (to: Spot) => { br.go(e, to); br.duty = ev.serial; br.leaving = false; };
@@ -1016,7 +1019,7 @@ export class Sim {
     }
     return encodeSnap({ tick: this.tickNo, phase: this.phase, time: this.time, done: p.guard && this.live ? this.done & ~(1 << ST.STICKER) : this.done, whistles: this.whistles, calm: this.calm,
       progress: Math.min(1, progress), target, ack: p.ack, ev: ev.id, evWarn: ev.warn, evT: ev.t, key: e?.prompt?.key ?? 0, keyT: e?.prompt ? e.prompt.t / e.prompt.len : 0,
-      ask: p.askCool, pass, watched: this.guards.some((q) => q.ent?.mode === MODE.WATCH),
+      ask: p.askCool, pass, watched: this.guards.some((q) => q.ent?.mode === MODE.WATCH), wait: p.ent ? Math.max(0, (p.ent.pocket - this.tickNo) / 30) : 0, dressed: !!p.ent?.dressed,
       self: e ? { x: e.x, z: e.z, vx: e.vx, vz: e.vz, yaw: e.yaw, mode: e.mode, modeT: e.modeT, load: e.load, item: e.item, zip: e.zip } : null,
       ents: this.ents.filter((o) => (!blind || o.guard) && !(o.goneT > 0 && o.goneT < 30 && o !== e)).map((o) => ({ id: o.id, x: o.x, z: o.z, yaw: o.yaw, mode: o.mode, vx: o.vx + o.sx, vz: o.vz + o.sz,
         flags: (o.chicken ? 1 : 0) | (o.sticker && !(o === e && this.live) ? 2 : 0) | (o.star ? 4 : 0) | (o.load === 2 ? 8 : 0) | (Math.min(7, Math.round(o.cheeks * 7)) << 4) | (o.lit ? 128 : 0) | (o.lamp > 0 ? 256 : 0) })) });

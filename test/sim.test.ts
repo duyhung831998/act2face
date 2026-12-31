@@ -391,7 +391,7 @@ test('seven people play with two guards, who work side by side', () => {
 });
 
 test('snapshots survive the trip and bad packets are ignored', () => {
-  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, ask: 9, pass: 2, watched: true, ack: 70000,
+  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, ask: 9, pass: 2, watched: true, wait: 42, dressed: true, ack: 70000,
     self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2, item: 5, zip: 240 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x1ff }] };
   const d = decodeSnap(encodeSnap(s)); assert.ok(Math.abs(d.progress - 0.2) < 0.003); assert.deepEqual({ ...d, progress: 0.2 }, s);
   assert.equal(decodeInputs(new ArrayBuffer(3)), null);
@@ -423,4 +423,19 @@ test('running flat into a shelf brings goods and runner down, walking up to it d
 test('nobody stands inside anybody else, however crowded it gets', () => {
   const { sim } = started(7, 4); let worst = 9; for (let k = 0; k < 30 * 60; k++) { sim.tick(); if (k % 5) continue; const E = sim.ents.filter((e) => e.mode !== MODE.FALL && !e.goneT); for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) worst = Math.min(worst, Math.hypot(E[i].x - E[j].x, E[i].z - E[j].z)); }
   assert.ok(worst > 0.3, `closest pair ${worst}`);
+});
+
+test('after using something you wait half a minute for the next, on either side', () => {
+  const { sim, guard, actors: [a], snaps } = started(3); clear(sim, [guard.ent!]); sim.restock = sim.restock.map(() => 1e9); sim.errand = 1e9; const use = (i: number) => ({ act: i ? 0 : ACT.USE });
+  for (const [p, k] of [[a, ITEM.SODA], [guard, ITEM.COFFEE]] as const) {
+    put(p.ent!, 11, 12.4); p.ent!.item = k; play(sim, 40, [[p, use]]); assert.equal(p.ent!.item, 0); assert.ok(snaps.get(p.pid)!.wait > 25 && snaps.get(p.pid)!.wait <= 30);
+    sim.things = [{ id: 900, k, x: 11, z: 13 }]; play(sim, 20, [[p, use]]); assert.equal(p.ent!.item, 0, 'too soon');
+    sim.tickNo += 30 * 30; play(sim, 20, [[p, use]]); assert.equal(p.ent!.item, k); put(p.ent!, 5, 14);
+  }
+});
+test('the fitting room works once a round for everybody, and again in the next round', () => {
+  const { sim, actors: [a], snaps, msgs } = started(3); clear(sim); const went = () => kinds(msgs, a.pid).filter((k) => k === 'dress').length;
+  const visit = () => { put(a.ent!, FITTING.x, FITTING.z); a.working = false; play(sim, 60, [[a, (i) => ({ btn: i > 1 && i < 6 ? BTN_WORK : 0 })]]); };
+  visit(); assert.equal(went(), 1); assert.equal(snaps.get(a.pid)!.dressed, true); visit(); assert.equal(went(), 1);
+  sim.startRound(); assert.ok(sim.ents.every((e) => !e.dressed));
 });

@@ -16,7 +16,7 @@ import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared
 import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
 import { RIM, RIM_AT, type Rims } from './outline.ts';
 import { icon, ITEMS, Things } from './items.ts';
-import { crateAt, CRATES, BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
+import { crateAt, CRATES, FITTING, BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const q = new URLSearchParams(location.search);
@@ -228,8 +228,8 @@ function show(what: string) {
   if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá, viền xanh là đồ nhặt, cửa kho, phòng thử và bàn camera. Chạy thì phải nhìn đường: đâm vào người là cả hai cùng ngã, húc vào kệ là ngã và hàng đổ đầy sàn. Riêng bảo vệ chỉ khựng lại.</p><div class="cols">
     <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách không bao giờ chạy, hay dừng lại ngắm đồ, nên ai chạy là lộ ngay.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
     <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
-    <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
-    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
+    <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Dùng xong phải đợi 30 giây mới nhặt được món mới. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
+    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo, mỗi vòng một lần. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
   else if (what === 'name') {
     o.innerHTML = `<form class="card" id="nameForm"><h2>Đổi tên</h2><label>Tên của bạn<input id="newName" maxlength="16" value="${esc(mine()?.name ?? myName)}" autocomplete="off"></label><div class="row"><button class="main">Lưu</button><button type="button" id="ok">Thôi</button></div></form>`;
@@ -424,7 +424,7 @@ function rims(self: Actor | null): Rims {
   if (g) { by(RIM.DESK, 3); if (to === PROMPT.DESK) r.use = RIM.DESK; return r; }
   if (state.phase === PHASE.PLAY) for (let i = 0; i < 7; i++) if (!((s.done >> i) & 1) && !(i === ST.CHICKEN && world.chicken) && !(i === ST.MANNEQUIN && world.mannequin.s === 'carry')) by(i, 2.8, i === ST.MANNEQUIN ? world.mannequin : undefined);
   if (b.load === 1) by(RIM.DROP, 4); else DOORS.forEach((_, i) => by(RIM.DOOR + i, 2.6));
-  by(RIM.FITTING, 2.6);
+  if (!s.dressed) by(RIM.FITTING, 2.6);
   if (to >= PROMPT.STATION && to < PROMPT.STATION + 7) r.use = to - PROMPT.STATION; else if (to === PROMPT.PARTNER) r.use = ST.MANNEQUIN; else if (to === PROMPT.DROP) r.use = RIM.DROP;
   else if (to === PROMPT.DRESS) r.use = RIM.FITTING; else if (to === PROMPT.DOOR) r.use = r.near.find((i) => i >= RIM.DOOR && i < RIM.FITTING) ?? -1;
   return r;
@@ -444,7 +444,7 @@ function hud(now: number) {
     else if (o >= 200 && o < 208) h = s.calm > 0 && o !== PROMPT.STATION + ST.MANNEQUIN ? chip(`Bảo vệ đang cảnh giác, giả vờ mua sắm ${s.calm} giây`) : chip(`${k('E')} Giữ để ${STATIONS[o - 200].doing}${o === PROMPT.STATION + ST.MANNEQUIN ? ` tới ${DROPS[world.mannequin.to]?.name ?? ''} (+3 điểm mỗi người, tính 2 việc)` : ''}`) + bar;
     else if (o === PROMPT.PARTNER) h = chip('Cần thêm một người khiêng. Giữ E và chờ đồng đội!');
     else if (o === PROMPT.DROP) h = chip(`${k('E')} Giữ để nhét gà vào tủ`) + bar;
-    else if (o === PROMPT.DOOR) h = chip(`${k('E')} Chui qua cửa kho`); else if (o === PROMPT.DRESS) h = chip(`${k('E')} Thay đồ khác`);
+    else if (o === PROMPT.DOOR) h = chip(`${k('E')} Chui qua cửa kho`); else if (o === PROMPT.DRESS) h = chip(`${k('E')} Thay đồ khác (mỗi vòng một lần)`); else if (s.dressed && Math.hypot(FITTING.x - self.x, FITTING.z - self.z) < 1.1) h = chip('Vòng này bạn đã thay đồ rồi');
     else if (belly) h = chip('Mang gà tới tủ gửi đồ. Đi bộ thôi!');
     if (s.pass) h += `<br>${chip(`${k('Q')} ${s.pass === 1 ? 'Dúi con gà cho người này' : 'Lấy con gà'}`)}`;
   } else if (live && self && g) {
@@ -454,7 +454,7 @@ function hud(now: number) {
   const body = pred.body, boxed = body?.mode === MODE.BOX;
   if (live && self && body && !watching()) {
     const t = !body.item && !boxed && body.load !== 2 ? things.near(self.x, self.z, g, 1.1) : null;
-    if (boxed) h = chip(`${k('R')} Bỏ thùng ra. Đứng im thì chẳng ai biết!`); else if (t) h = `${chip(`${k('R')} Nhặt ${ITEMS[t.k].name.toLowerCase()}`)}${h ? '<br>' + h : ''}`;
+    if (boxed) h = chip(`${k('R')} Bỏ thùng ra. Đứng im thì chẳng ai biết!`); else if (t) h = `${chip(s.wait ? `Đợi ${s.wait} giây nữa mới nhặt được đồ mới` : `${k('R')} Nhặt ${ITEMS[t.k].name.toLowerCase()}`)}${h ? '<br>' + h : ''}`;
   }
   put('prompt', h);
   { const it = live && self ? body?.item ?? 0 : 0, zip = live && self && body ? (g ? body.zip / ZIP.COFFEE : Math.max(0, body.zip - ZIP.HIC) / (ZIP.SODA - ZIP.HIC)) : 0, hic = live && !g && !!body && body.zip > 0 && body.zip <= ZIP.HIC;
