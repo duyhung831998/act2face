@@ -28,6 +28,10 @@ export const ZONES: Zone[] = [
   { id: 'fruit', name: 'Chợ hoa quả', hint: 'Thoáng và đông khách nhất', x0: 6.6, x1: 19.6, z0: 3.8, z1: 11, floor: '#cfe6b4' },
 ];
 export const zoneAt = (x: number, z: number) => ZONES.find((q) => x > q.x0 && x < q.x1 && z > q.z0 && z < q.z1);
+/** What a carton looks like depends on where it is thrown on: it turns into whatever that corner sells. */
+export const CRATES = ['carton', 'foam', 'ice', 'soda', 'amp', 'wardrobe', 'tele', 'gift', 'oranges'] as const;
+const CRATE: Record<string, number> = { meat: 1, fish: 2, taste: 3, music: 4, clothes: 5, dry: 0, tech: 6, toys: 7, fruit: 8 };
+export const crateAt = (x: number, z: number) => CRATE[zoneAt(x, z)?.id ?? ''] ?? 0;
 /** Wet tiles: anybody running here goes flying, guard included. */
 export const WET = { x0: -8, x1: 0, z0: -15.4, z1: -9.6 };
 /** Ball pit: waist deep, slow going. */
@@ -62,6 +66,8 @@ export const BOXES: Box[] = [
   c('cashier', -8.4, 11.6, 1.0, 2.6, 0.95), c('cashier', -4.6, 12.1, 1.0, 2.6, 0.95), c('cashier', -0.8, 12.1, 1.0, 2.6, 0.95), c('cashier', 3.0, 11.6, 1.0, 2.6, 0.95),
   // ordinary cartons waiting to be unpacked: a player under one looks just the same
   c('carton', -9, 16.5, CARTON, CARTON, CARTON), c('carton', 0.8, 16.5, CARTON, CARTON, CARTON), c('carton', 8.6, 16.5, CARTON, CARTON, CARTON), c('carton', 18.5, 16.5, CARTON, CARTON, CARTON), c('carton', -23.5, -0.7, CARTON, CARTON, CARTON), c('carton', -10, -7.2, CARTON, CARTON, CARTON), c('carton', 6.4, -7.2, CARTON, CARTON, CARTON), c('carton', -12.4, 11, CARTON, CARTON, CARTON), c('carton', -14.3, 5.3, CARTON, CARTON, CARTON),
+  // and stock that belongs to each corner of the shop, for hiding among (see CRATE)
+  ...([[-23.3, -16.2], [-12.2, -12.6], [-8.8, -10.2], [0.8, -10.2], [15.1, -16.2], [3.7, -16.2], [23.3, -8.9], [19.7, -16.3], [-20, 1], [-23.5, -3.4], [-9.6, 1.8], [3.9, 2.1], [23.4, 2.35], [12.45, -6.8], [-14.2, 9.95], [8.6, 9.45], [17.6, 9.25], [10.7, 4.7]] as [number, number][]).map(([x, z]) => c('carton', x, z, CARTON, CARTON, CARTON)),
   c('locker', -13, 16.4, 7, 1.0, 2.1), c('desk', 22.6, 12.6, 1.1, 3.0, 0.95), c('gumball', 9.6, 16.2, 1.0, 1.0, 1.6), c('plant', 19.4, 16.2, 0.9, 0.9, 1.5), c('plant', -18.4, 16.2, 0.9, 0.9, 1.5), c('carts', 3.4, 16.1, 4.2, 1.1, 1.0), c('sofa', -4.4, 16.2, 3.0, 1.2, 0.9), c('fridge', 23.4, 9.0, 1.0, 1.8, 2.4),
 ];
 
@@ -138,6 +144,17 @@ export function collide(p: { x: number; z: number }, r = RADIUS) {
   }
   p.x = Math.max(-HALF_W + r, Math.min(HALF_W - r, p.x));
   p.z = Math.max(-HALF_D + r, Math.min(HALF_D - r, p.z));
+}
+
+/** The furniture somebody at speed is about to run flat into, if any: where they hit it. */
+export function crashInto(p: { x: number; z: number; vx: number; vz: number }, r = RADIUS): { x: number; z: number } | null {
+  const v = Math.hypot(p.vx, p.vz); let best: { x: number; z: number } | null = null, bd = r + 0.34;
+  for (const b of BOXES) {
+    if (b.h < 0.4) continue;
+    const x = Math.max(b.x0, Math.min(p.x, b.x1)), z = Math.max(b.z0, Math.min(p.z, b.z1)), dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+    if (d < bd && d > 1e-5 && (p.vx * dx + p.vz * dz) / d > 0.87 * v) { bd = d; best = { x, z }; }
+  }
+  return best;
 }
 
 /** Slow down just before touching something, so walking into a shelf is a soft stop and not a dead one. */

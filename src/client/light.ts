@@ -46,9 +46,11 @@ if (typeof document !== 'undefined' && !('uLight' in L.uniforms)) {
     #endif
     vLW = (modelMatrix * lw).xyz; vLN = inverseTransformDirection(transformedNormal, viewMatrix); }`);
   L.fragmentShader = 'uniform sampler2D uLight; varying vec3 vLW; varying vec3 vLN;\n' + L.fragmentShader.replace('#include <opaque_fragment>', `
+    #ifndef STAGE
     { vec4 lm = texture2D(uLight, (vLW.xz + vLN.xz * 0.2) / vec2(${HALF_W * 2}.0, ${HALF_D * 2}.0) + 0.5);
       float occ = mix(lm.a, 1.0, smoothstep(0.0, 1.5, vLW.y)) * mix(1.0, 0.72, smoothstep(2.4, 4.6, vLW.y));
       outgoingLight = (outgoingLight - totalEmissiveRadiance) * lm.rgb * 1.6 * occ + totalEmissiveRadiance; }
+    #endif
     #include <opaque_fragment>`);
   // Soft-edged shadows without grain: a 4x4 weighted grid of hardware-filtered reads.
   const s = C.shadowmap_pars_fragment, soft = s.replace(/float phi = [\s\S]*?\) \* 0\.2;/, `shadow = 0.0;

@@ -2,6 +2,7 @@
 // browser for practice mode. No timers and no I/O in here: call tick() at 30 Hz.
 import { CHICKEN_DROP, collide, DESK, DOORS, EXIT, FITTING, free, GUARD_SPAWN, inPit, inWet, lineClear, DROPS, MANNEQUIN_HOME, QUEUE, RADIUS, SALES, SPOTS, ST, STATIONS, STATION_RANGE, tally, type Spot } from './map.ts';
 import { ACT, BTN_RUN, BTN_WORK, DT, forGuard, IDLE_INPUT, isFast, isFrozen, isWork, ITEM, MODE, RUN, setMode, stepBody, WALK, wrap, ZIP, type Body, type Input } from './motion.ts';
+import { CAST_IDS, CLASH } from './cast.ts';
 import { aim, Brain, pick, pose, shopper, type Rng } from './brain.ts';
 import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg, type Thing } from './protocol.ts';
 
@@ -24,6 +25,7 @@ interface Prompt { key: number; t: number; len: number; kind: 'ask' | 'dance' | 
 interface Ent extends Body {
   id: number; look: Look; guard: boolean; pid: number; brain: Brain; sx: number; sz: number; tx: number; tz: number;
   chicken: boolean; cheeks: number; prompt: Prompt | null; sticker: boolean; star: boolean; goneT: number; dress: boolean;
+  /** Not knocked over again before this tick. */ steady: number;
   /** ticks of stain left on the hands, ticks of lamp left, and whether a lamp shows the stain right now */ ink: number; lamp: number; lit: boolean;
 }
 interface Player {
@@ -176,13 +178,13 @@ export class Sim {
   }
 
   // ---- rounds ----
-  /** One colour from collar to ankle, five colours in the whole shop, so "the one in green" means something. */
-  private newLook(shirt = Math.floor(this.rng() * 5)): Look {
-    const r = this.rng, n = (k: number) => Math.floor(r() * k), hair = n(6);
-    return { skin: n(5), shirt, pants: n(5), hair, hairColor: n(5), extra: n(5), size: n(4), pattern: 0, skirt: (hair === 1 || hair === 4) && r() < 0.7, basket: r() < 0.35 };
+  /** One colour from collar to ankle, five colours in the whole shop, so "the frog in red" means something. */
+  private newLook(i = Math.floor(this.rng() * 60)): Look {
+    const r = this.rng, kind = i % CAST_IDS.length; let shirt = (i + Math.floor(i / CAST_IDS.length) * 2) % 5; if (CLASH[CAST_IDS[kind]] === shirt) shirt = (shirt + 1 + Math.floor(r() * 4)) % 5;
+    return { kind, shirt, extra: Math.floor(r() * 5), pattern: 0, skirt: r() < 0.22, gait: Math.floor(r() * 5) };
   }
   private spawn(at: { x: number; z: number; yaw: number }, look: Look, guard = false, pid = 0): Ent {
-    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0, ink: 0, lamp: 0, lit: false, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
+    const e: Ent = { id: this.nextId++, x: at.x, z: at.z, yaw: at.yaw, vx: 0, vz: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0, ink: 0, steady: 0, lamp: 0, lit: false, look, guard, pid, sx: 0, sz: 0, tx: 0, tz: 0,
       chicken: false, cheeks: 0, prompt: null, sticker: false, star: false, goneT: 0, dress: false, brain: new Brain(Math.floor(this.rng() * 150)) };
     this.ents.push(e);
     return e;
@@ -220,7 +222,7 @@ export class Sim {
     const actors = this.players.filter((p) => !duty.includes(p.pid));
     this.quota = RULES.quota(actors.length); this.whistles = RULES.whistles(actors.length);
     // A dozen or so outfits shared by everyone, so a shirt never identifies anybody.
-    const looks = Array.from({ length: 15 }, (_, i) => this.newLook(i % 5));
+    const from = Math.floor(this.rng() * 60), looks = Array.from({ length: 15 }, (_, i) => this.newLook(from + i));
     const total = RULES.crowd + this.players.length;
     const ids = Array.from({ length: total }, (_, i) => i + 1).sort(() => this.rng() - 0.5);
     const spots = SPOTS.map((_, i) => i).sort(() => this.rng() - 0.5);
@@ -300,6 +302,7 @@ export class Sim {
       }
       for (; n > 0; n--) this.stepEnt(e, this.nextInput(e, p), p);
     }
+    if (this.phase !== PHASE.LOBBY) this.crashes();
     this.separate();
     if (this.live) { this.haul(); this.exits(); this.runThings(); }
     for (const w of [...this.pending]) if (--w.t <= 0 && this.pending.includes(w)) this.resolveWhistle(w);
@@ -344,8 +347,8 @@ export class Sim {
   }
   private nextInput(e: Ent, p?: Player): Input {
     if (this.phase === PHASE.REVEAL && (!p || p.caught || e.guard)) return IDLE_INPUT;
-    if (!p) return this.hurry(e, this.fiddle(e) ?? this.npc(e));
-    if (!p.online) return this.hurry(e, (p.guard ? null : this.fiddle(e, p)) ?? this.bot(p, e));
+    if (!p) { const i = this.fiddle(e) ?? this.npc(e); return this.dodge(e, { ...i, btn: i.btn & ~BTN_RUN }); } // ordinary shoppers never run: whoever does is a person
+    if (!p.online) return this.dodge(e, this.hurry(e, (p.guard ? null : this.fiddle(e, p)) ?? this.bot(p, e)));
     if (!p.primed) return IDLE_INPUT;
     const q = p.queue.shift();
     if (q) { p.ack = q.seq; p.last = q.inp; } else return { ...p.last, act: 0 }; // starved: keep going the same way
@@ -357,7 +360,11 @@ export class Sim {
   }
   private stepEnt(e: Ent, inp: Input, p?: Player) {
     const before = e.mode, had = e.item;
-    stepBody(e, inp, e.guard);
+    const hit = stepBody(e, inp, e.guard);
+    if (hit && this.tickNo >= e.steady) { // into the shelves: goods come down, and so does whoever ran, unless it is the guard
+      e.steady = this.tickNo + (e.guard ? 24 : 90); if (e.mode === MODE.FALL) e.prompt = null;
+      this.all({ t: 'fx', kind: 'crash', x: hit.x, z: hit.z, b: e.id, n: Math.hypot(e.vx, e.vz) > 5 ? 1 : 0.8 });
+    }
     this.gadgets(e, inp, before, had);
     if (e.cheeks > 0) e.cheeks = Math.max(0, e.cheeks - DT / 9);
     if (e.mode === MODE.PUSH && e.modeT === 19) this.push(e, p); // the shove lands after a short wind-up
@@ -692,18 +699,49 @@ export class Sim {
   }
   /** People squeeze past each other: a gentle sideways push that fades in and out. */
   private separate() {
-    const E = this.ents, min = RADIUS * 1.75;
+    const E = this.ents, min = RADIUS * 2.06;
     for (const e of E) { e.tx = 0; e.tz = 0; }
     for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
       const a = E[i], b = E[j], dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz;
       if (d2 >= min * min || d2 < 1e-6 || a.goneT || b.goneT) continue;
-      const d = Math.sqrt(d2), k = ((min - d) / d) * 3.2;
+      const d = Math.sqrt(d2), deep = (min - d) / min, k = (min * deep * (3.2 + 34 * deep)) / d; // a light touch is a nudge, but nobody walks through anybody
       a.tx -= dx * k; a.tz -= dz * k; b.tx += dx * k; b.tz += dz * k;
     }
     for (const e of E) {
       e.sx += (e.tx - e.sx) * 0.22; e.sz += (e.tz - e.sz) * 0.22;
       if (Math.abs(e.sx) + Math.abs(e.sz) < 0.002) continue;
-      e.x += e.sx * DT; e.z += e.sz * DT; collide(e);
+      const x = e.x, z = e.z; e.x += e.sx * DT; e.z += e.sz * DT; collide(e);
+      e.sx = (e.x - x) / DT; e.sz = (e.z - z) / DT; // what a shelf stopped must not build up
+    }
+  }
+  /** Whoever the computer moves looks where they are going and steps round people, everybody to the same hand. */
+  private dodge(e: Ent, inp: Input): Input {
+    if (!inp.mx && !inp.mz) return inp;
+    const l = Math.hypot(inp.mx, inp.mz), ux = inp.mx / l, uz = inp.mz / l, run = (inp.btn & BTN_RUN) !== 0, far = run ? 1.9 : 1.25, goal = e.brain.path.at(-1); let turn = 0;
+    for (const o of this.ents) {
+      if (o === e || o.goneT || o.load === 2 && e.load === 2) continue;
+      const dx = o.x - e.x, dz = o.z - e.z, f = dx * ux + dz * uz; if (f <= 0.05 || f > far) continue;
+      const s = dx * uz - dz * ux; if (Math.abs(s) > 0.7) continue; // s: how far to the left of my way they are
+      if (goal && Math.hypot(goal.x - e.x, goal.z - e.z) < f) continue;
+      turn += (s > -0.12 ? 1 : -1) * (1 - f / far) * (1 - Math.abs(s) / 0.7);
+    }
+    if (Math.abs(turn) < 0.02) return inp;
+    turn = Math.max(-1, Math.min(1, turn * 1.7)); const c = Math.cos(turn), n = Math.sin(turn); // turn to the right of someone on my left
+    return { ...inp, mx: Math.round((ux * c - uz * n) * l), mz: Math.round((uz * c + ux * n) * l) };
+  }
+  /** Running into somebody knocks you both over. The guard is built for it and only breaks his stride. */
+  private crashes() {
+    for (const e of this.ents) {
+      const v = Math.hypot(e.vx, e.vz); if (v < 3.5 || e.goneT || isFrozen(e.mode) || e.mode === MODE.BOX || this.tickNo < e.steady) continue;
+      for (const o of this.ents) {
+        if (o === e || o.goneT || o.mode === MODE.FALL || o.mode === MODE.CAUGHT || o.mode === MODE.DOOR || this.tickNo < o.steady) continue;
+        const dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz); if (d > 0.8 || d < 1e-4) continue;
+        const ux = dx / d, uz = dz / d; if ((e.vx * ux + e.vz * uz) / v < 0.72 || (e.vx - o.vx) * ux + (e.vz - o.vz) * uz < 2.6) continue;
+        const down = (q: Ent, vx: number, vz: number) => { q.prompt = null; q.steady = this.tickNo + 95; setMode(q, MODE.FALL); q.vx = vx; q.vz = vz; };
+        if (e.guard) { if (o.guard) continue; e.steady = this.tickNo + 12; down(o, ux * 4.4, uz * 4.4); e.vx *= 0.45; e.vz *= 0.45; }
+        else { down(e, e.vx * 0.7 - uz * 0.8, e.vz * 0.7 + ux * 0.8); if (!o.guard) down(o, ux * 3.4, uz * 3.4); }
+        this.all({ t: 'fx', kind: 'bump', x: (e.x + o.x) / 2, z: (e.z + o.z) / 2, a: e.id, b: o.id }); break;
+      }
     }
   }
 
@@ -737,7 +775,7 @@ export class Sim {
       const left = Math.min(1.15, (ev.step + 1) * 1.6 - (EVENTS[1].seconds - ev.t) - 0.1);
       for (const e of this.ents) if (!e.guard && !ev.told.has(e.id) && left > 0.3 && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.goneT) { ev.told.add(e.id); const p = this.owner(e); e.prompt = { key: ev.key, t: left, len: 1.15, kind: 'dance', reply: p?.online ? -1 : left * (0.2 + this.rng() * 0.6) }; } // whoever was still getting up joins in late
     } else if (ev.id === EV.STAR) {
-      const el = EVENTS[6].seconds - ev.t, s = Math.floor((el - 3.4) / 2.3), star = ev.star;
+      const el = EVENTS[6].seconds - ev.t, s = Math.floor((el - 6) / 3), star = ev.star;
       if (star && this.ents.includes(star)) {
         ev.x = star.x; ev.z = star.z;
         if (s >= 0 && s < 3 && s !== ev.step) { ev.step = s; if (!isFrozen(star.mode)) star.prompt = { key: 1 + Math.floor(this.rng() * 4), t: 1.7, len: 1.7, kind: 'star', reply: this.replyAt(this.owner(star)) }; }
@@ -777,25 +815,28 @@ export class Sim {
     }
     if (this.phase === PHASE.ESCAPE && br.leaving) {
       if (br.wait > 0) { br.wait--; return IDLE_INPUT; }
-      if (!br.goal || br.arrived) br.go(e, { x: EXIT.x0 + 0.6 + r() * (EXIT.x1 - EXIT.x0 - 1.2), z: 16.4, yaw: 0 }, r() < 0.12);
+      if (!br.goal || br.arrived) br.go(e, { x: EXIT.x0 + 0.6 + r() * (EXIT.x1 - EXIT.x0 - 1.2), z: 16.4, yaw: 0 });
       return br.follow(e);
     }
-    if (br.arrived && br.wait === 45 && dist(e, FITTING) < 0.7 && r() < 0.6 && !this.ents.some((n) => n.dress)) { this.changeClothes(e); return IDLE_INPUT; }
+    if (!this.event.id && br.arrived && br.wait === 45 && dist(e, FITTING) < 0.7 && r() < 0.6 && !this.ents.some((n) => n.dress)) { this.changeClothes(e); return IDLE_INPUT; }
     if (!ev.id || this.phase !== PHASE.PLAY) return shopper(br, e, this.taken, r);
     // everybody does as the loudspeaker says, so whoever does not is a person
-    const go = (to: Spot, run: boolean) => { br.go(e, to, run); br.duty = ev.serial; br.leaving = false; };
-    const lost = br.duty !== ev.serial || (br.arrived && !br.goal); // no plan yet, or wedged on the way
+    const go = (to: Spot) => { br.go(e, to); br.duty = ev.serial; br.leaving = false; };
+    const lost = br.duty !== ev.serial || (br.arrived && (!br.goal || dist(e, br.goal) > 0.6)); // no plan yet, wedged on the way, or jostled out of place
     if (ev.id === EV.QUEUE) {
       if (lost) {
         const used = new Set(this.ents.filter((n) => n !== e && n.brain.duty === ev.serial && n.brain.goal).map((n) => n.brain.spot));
         let best = 0, bd = 1e9;
         QUEUE.forEach((q, i) => { const d = dist(q, e) + i * 0.02; if (!used.has(1000 + i) && d < bd) { bd = d; best = i; } });
-        this.taken.delete(br.spot); br.spot = 1000 + best; go(QUEUE[best], bd > 9);
+        this.taken.delete(br.spot); br.spot = 1000 + best; go(QUEUE[best]);
+      } else if (br.stuck > 10 && br.goal) { // somebody is standing in the way: they move up to my place and I take theirs
+        const to = br.goal, d = dist(e, to), o = this.ents.find((n) => n !== e && !n.pid && n.brain.duty === ev.serial && n.brain.goal && dist(n, e) < 0.95 && dist(n, to) < d);
+        if (o) { const b = o.brain, spot = br.spot, at = b.goal!; br.spot = b.spot; b.spot = spot; b.go(o, to, false); b.duty = ev.serial; go(at); }
       }
       const i = br.follow(e); return br.arrived ? IDLE_INPUT : i;
     }
     if (ev.id === EV.SALE) {
-      if (lost) go({ ...pick(SALES[ev.sale].spots, r) }, true);
+      if (lost) go({ ...pick(SALES[ev.sale].spots, r) });
       const i = br.follow(e); return br.arrived ? (r() < 0.01 ? pose(1) : IDLE_INPUT) : i;
     }
     if (ev.id === EV.STAR && ev.star && e !== ev.star) {
@@ -806,7 +847,7 @@ export class Sim {
           const a = r() * 6.283, d = 1.7 + r() * 2.6; to = { x: star.x + Math.sin(a) * d, z: star.z + Math.cos(a) * d, yaw: wrap(a + Math.PI) };
           if (free(to.x, to.z) && lineClear(to.x, to.z, star.x, star.z, 0.02) && !this.ents.some((o) => o !== e && o.brain.duty === ev.serial && o.brain.goal && dist(o.brain.goal, to) < 0.6)) break;
         }
-        collide(to); go(to, dist(e, star) > 3.5);
+        collide(to); go(to);
       }
       if (!br.arrived && !ev.warn && dist(e, star) < (ev.t < 3 ? 6 : ev.t < 5 ? 3.4 : 0)) { br.path = []; br.goal = null; br.arrived = true; } // near enough: phones out
       const i = br.follow(e); if (!br.arrived) return i;
@@ -893,9 +934,9 @@ export class Sim {
       const freeze = this.event.id === EV.FREEZE && !this.event.warn && this.event.t < 3;
       for (const o of this.ents) {
         if (o.guard || this.players.some((q) => q !== p && q.guard && q.chase === o)) continue; // the other one is on to them
-        const v = Math.hypot(o.vx, o.vz), crowdRuns = this.event.id === EV.SALE || this.event.id === EV.STAR || this.event.id === EV.QUEUE;
+        const v = Math.hypot(o.vx, o.vz);
         const odd = o.lit ? 0.35 : o.mode === MODE.BOX ? (v > 0.2 ? 0.05 : 0.0006) : isWork(o.mode) ? 0.2 : o.load === 2 ? 0.2 : o.mode === MODE.PUSH || o.mode === MODE.DOOR ? 0.08 : o.chicken ? 0.05 : o.mode === MODE.FLUB ? 0.012
-          : freeze && v > 0.5 ? 0.05 : v > (RUN + WALK) / 2 && !crowdRuns ? 0.004 : 0.00004 + (this.owner(o)?.heat ?? 0) * (this.phase === PHASE.ESCAPE ? 0.03 : 0.014); // somebody saw who was hanging around there
+          : freeze && v > 0.5 ? 0.05 : v > (RUN + WALK) / 2 ? 0.004 : 0.00004 + (this.owner(o)?.heat ?? 0) * (this.phase === PHASE.ESCAPE ? 0.03 : 0.014); // somebody saw who was hanging around there
         if (r() < odd && sees(o, 10.5)) { p.chase = o; p.react = 14; br.stop(); break; }
       }
     }
@@ -957,7 +998,7 @@ export class Sim {
       if (!to.online) continue;
       this.out.json(to.pid, { t: 'state', phase: this.phase, round: this.round, rounds: this.round + Math.ceil((this.order.length - this.turn) / (this.players.length >= RULES.twoGuards ? 2 : 1)), quota: this.quota, pub: this.pub,
         players: this.players.map((p) => ({ pid: p.pid, name: p.name, score: p.score, guard: p.guard, caught: p.caught, escaped: p.escaped, late: p.late, bot: p.bot, online: p.online || p.bot, host: p === host,
-          // never tell the guard which character belongs to whom
+          // teammates know each other; never tell the guard which character belongs to whom
           ent: secret && to.guard && p !== to && !p.guard ? 0 : p.ent?.id ?? 0 })) });
     }
   }

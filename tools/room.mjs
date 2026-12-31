@@ -2,13 +2,13 @@
 import { chromium } from 'playwright-core';
 const base = process.argv[2] ?? 'http://127.0.0.1:8787', ok = (w, v) => console.log(v ? 'ok  ' : 'FAIL', w);
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const open = async (url, w, h) => { const p = await b.newPage({ viewport: { width: w, height: h } }); p.on('pageerror', (e) => console.log('PAGEERR', e.message)); await p.goto(url); return p; };
+const open = async (url, w, h) => { const p = await b.newPage({ viewport: { width: w, height: h } }); p.on('pageerror', (e) => console.log('PAGEERR', e.message)); await p.addInitScript(() => setInterval(() => window.__game?.frame(performance.now(), false), 60)); await p.goto(url); return p; };
 const step = (p, draw = false) => p.evaluate((d) => window.__game.frame(performance.now(), d), draw);
 const see = (p) => p.evaluate(() => ({ phase: window.__game.state?.phase, actors: window.__game.actors.size, hud: !document.getElementById('hud').hidden, labels: document.querySelectorAll('#labels span').length, seats: document.querySelectorAll('.seats li:not(.free)').length, overflow: [...document.querySelectorAll('.card')].some((c) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1), lock: !!document.pointerLockElement }));
-const host = await open(`${base}/?manual`, 1280, 720); await host.fill('#name', 'Hùng'); await host.click('#priv'); await host.waitForSelector('#start');
+const host = await open(`${base}/?manual&menu=create`, 1280, 720); await host.fill('#name', 'Hùng'); await host.click('#priv'); await host.waitForSelector('#start');
 const code = await host.evaluate(() => new URLSearchParams(location.search).get('room'));
 ok('Chơi is off when alone', await host.isDisabled('#start')); await step(host, true); await host.screenshot({ path: 'shots/room-alone.png' });
-const guest = await open(`${base}/?manual`, 760, 640); await guest.fill('#name', 'Tèo'); await guest.fill('#code', code.toLowerCase()); await guest.click('#byCode button'); await guest.waitForSelector('.wait');
+const guest = await open(`${base}/?manual&menu=create`, 760, 640); await guest.click('#back'); await guest.click('#find'); await guest.fill('#name', 'Tèo'); await guest.fill('#code', code.toLowerCase()); await guest.click('#byCode button'); await guest.waitForSelector('.wait');
 await host.click('#bot'); await host.waitForSelector('#nobot'); await host.click('#bot'); await host.waitForTimeout(300); await host.click('#nobot'); await host.waitForTimeout(300);
 for (const p of [host, guest]) { await p.mouse.click(5, 5); await p.keyboard.down('KeyW'); await step(p); await p.waitForTimeout(400); await step(p, true); await p.keyboard.up('KeyW'); }
 const a = await see(host), g = await see(guest); console.log(a, g);

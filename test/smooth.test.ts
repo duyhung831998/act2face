@@ -17,7 +17,7 @@ function simulate(lagMs: number, jitterMs: number, seconds = 43) {
   const later = (at: number, fn: () => void) => events.push({ at, fn });
   const peers = new Map<number, Peer>();
   const delay = () => (lagMs / 2 + r() * jitterMs) / 1000;
-  const sim = new Sim({ json() {}, bin: (pid, b) => { const p = peers.get(pid); if (!p) return; p.inLast = Math.max(p.inLast, now + delay()); later(p.inLast, () => { const s = decodeSnap(b); p.tl.push(s, now); p.pr.server(s); }); } }, rng(9));
+  const sim = new Sim({ json() {}, bin: (pid, b) => { const p = peers.get(pid); if (!p) return; p.inLast = Math.max(p.inLast, now + delay()); later(p.inLast, () => { const s = decodeSnap(b); p.tl.push(s, now); p.pr.server(s); }); } }, rng(12));
   for (let i = 0; i < 3; i++) { const pid = sim.join('P' + i); peers.set(pid, { pid, tl: new Timeline(), pr: new Predictor(), buf: [], first: 0, inLast: 0, outLast: 0, dir: 0, until: 0 }); }
   const viewer = [...peers.values()][0];
   sim.message(viewer.pid, { t: 'start' });

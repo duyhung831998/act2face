@@ -9,7 +9,7 @@ await p.addInitScript(() => {
   AudioBufferSourceNode.prototype.start = function (...a) { window.__n++; return s.apply(this, a); };
   AudioContext.prototype.createDynamicsCompressor = function () { const c = C.call(this), an = this.createAnalyser(); c.connect(an); const f = new Float32Array(2048); setInterval(() => { an.getFloatTimeDomainData(f); for (const v of f) window.__peak = Math.max(window.__peak, Math.abs(v)); }, 40); return c; };
 });
-await p.goto(pathToFileURL('dist-solo/index.html').href); await p.click('#sa'); await p.waitForTimeout(4000); const heard = [];
+await p.goto(pathToFileURL('dist-solo/index.html').href + '?menu=home'); await p.click('#sa'); await p.waitForTimeout(4000); const heard = [];
 for (const set of [() => 0, () => { __sim.time = 0; }, () => { __sim.nextEvent = 99; const e = __sim.players[0].ent; for (let i = 0; i < 8; i++) __sim.all({ t: 'fx', kind: 'done', n: i, x: e.x, z: e.z, b: 0 }); }, () => { const e = __sim.players[0].ent; for (const kind of ['whistle', 'push', 'bell', 'noise', 'alarm', 'caught', 'scold', 'ask', 'reply', 'pass', 'pick', 'sip', 'hic', 'box', 'unbox', 'drop', 'lamp', 'slip', 'door', 'dress', 'escape']) __sim.all({ t: 'fx', kind, n: 1, x: e.x, z: e.z, a: e.id, b: e.id, text: 'Tí' }); }]) {
   await p.evaluate(set); await p.waitForTimeout(3500); heard.push(await p.evaluate(() => { const r = [window.__n, +window.__peak.toFixed(2)]; window.__peak = 0; return r; }));
 }

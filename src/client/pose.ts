@@ -318,7 +318,7 @@ const tmp = new Float32Array(PN);
 const GAIT = [ // bounce, sway, twist, lean, head, arm swing, arms out, arms up
   [0, 0, 0, 0, 0, 1, 0, 0], [0.018, 0.01, 0.03, 0.02, 0.05, 1.3, 0.01, 0.03], [0, 0.075, 0.1, -0.05, 0, 1.15, 0.06, 0.02], [-0.008, 0.03, -0.05, 0.15, -0.1, 0.5, -0.02, 0.05], [0.004, -0.03, -0.08, -0.03, 0.02, 0.55, -0.03, 0.17], [0.004, 0.03, 0.05, -0.06, 0, 1.1, 0.05, 0.03],
 ];
-export const gaitOf = (a: { guard: boolean; look: { shirt: number; pants: number; hair: number; hairColor: number } }) => a.guard ? 5 : (a.look.shirt * 3 + a.look.pants * 7 + a.look.hair * 2 + a.look.hairColor) % 5;
+export const gaitOf = (a: { guard: boolean; look: { gait?: number } }) => a.guard ? 5 : (a.look.gait ?? 0) % 5;
 export class Animator {
   gait = 0;
   pose = new Float32Array(REST);

@@ -1,7 +1,7 @@
 // One movement function for players, bots and NPCs, run on the server and
 // (for your own character) predicted on the client. Sharing it is what makes a
 // human and an NPC move identically.
-import { collide, cushion, inPit, inWet } from './map.ts';
+import { collide, crashInto, cushion, inPit, inWet } from './map.ts';
 
 export const TICK_HZ = 30;
 export const DT = 1 / TICK_HZ;
@@ -49,7 +49,10 @@ export const wrap = (a: number) => a - Math.PI * 2 * Math.floor((a + Math.PI) / 
 
 export function setMode(b: Body, mode: number) { b.mode = mode; b.modeT = LEN[mode] ?? 0; }
 
-export function stepBody(b: Body, inp: Input, guard: boolean) {
+/** Running flat into a shelf: fast enough, and everybody but the guard goes down with it. */
+export const CRASH = 3.6;
+/** Returns where the furniture was hit, if this step ran into some. */
+export function stepBody(b: Body, inp: Input, guard: boolean): { x: number; z: number } | null {
   if (b.zip > 0) b.zip--;
   if (b.modeT > 0 && --b.modeT === 0) { if (b.mode === MODE.DRINK) b.zip = guard ? ZIP.COFFEE : ZIP.SODA; b.mode = MODE.FREE; }
   const frozen = isFrozen(b.mode);
@@ -83,7 +86,10 @@ export function stepBody(b: Body, inp: Input, guard: boolean) {
   }
   // wet floor: running feet shoot out from under you
   if (moving && !isFrozen(b.mode) && b.mode !== MODE.BOX && inWet(b) && Math.hypot(b.vx, b.vz) > 3.4) { setMode(b, MODE.FALL); b.yaw = Math.atan2(b.vx, b.vz); }
+  let hit: { x: number; z: number } | null = null;
+  if (moving && !isFrozen(b.mode) && b.mode !== MODE.BOX && Math.hypot(b.vx, b.vz) > CRASH && (hit = crashInto(b)) && !guard) { setMode(b, MODE.FALL); b.yaw = Math.atan2(b.vx, b.vz); }
   cushion(b);
   b.x += b.vx * DT; b.z += b.vz * DT;
   collide(b);
+  return hit;
 }

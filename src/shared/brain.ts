@@ -43,7 +43,7 @@ export class Brain {
       this.lastX = b.x; this.lastZ = b.z;
       this.stuck = moved < 0.02 ? this.stuck + 1 : Math.max(0, this.stuck - 2);
       if (this.stuck > 40) { this.path = []; this.goal = null; this.arrived = true; return IDLE_INPUT; }
-      return aim(dx / d, dz / d, btn);
+      return aim(dx / d, dz / d, last && d < 1.5 ? 0 : btn); // nobody means to run into the shelf they came for
     }
     if (this.goal && this.settle < 20 && Math.abs(wrap(this.goal.yaw - b.yaw)) > 0.35) {
       this.settle++;
@@ -78,6 +78,6 @@ export function shopper(br: Brain, b: Body, taken: Set<number>, r: Rng): Input {
   while (n++ < 40 && (taken.has(br.spot) || (near && n < 25 && Math.hypot(SPOTS[br.spot].x - b.x, SPOTS[br.spot].z - b.z) > 14)));
   taken.add(br.spot);
   const s = SPOTS[br.spot];
-  br.go(b, { x: s.x + (r() - 0.5) * 0.5, z: s.z + (r() - 0.5) * 0.1, yaw: s.yaw + (r() - 0.5) * 0.4 }, r() < 0.035);
+  br.go(b, { x: s.x + (r() - 0.5) * 0.5, z: s.z + (r() - 0.5) * 0.1, yaw: s.yaw + (r() - 0.5) * 0.4 });
   return IDLE_INPUT;
 }

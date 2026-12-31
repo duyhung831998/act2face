@@ -2,10 +2,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BOXES, HALF_D, HALF_W } from '../shared/map.ts';
+import { Thing, Tumbler } from './tumble.ts';
 import { canvasTex, FONT, porthole, rnd } from './scene.ts';
 
-type Shape = 'pack' | 'cup' | 'box' | 'gable' | 'bottle' | 'soda' | 'can' | 'jar' | 'rolls' | 'sack' | 'pump' | 'bag' | 'tray' | 'price';
+type Shape = 'pack' | 'cup' | 'box' | 'gable' | 'bottle' | 'soda' | 'can' | 'jar' | 'rolls' | 'sack' | 'pump' | 'bag' | 'tray' | 'price' | 'ball';
 /** Colours of one product: body, cap and label, and a picture for the label. */
 export interface Product { shape: Shape; w: number; h: number; d: number; body: string; cap: string; ink: string; text: string; icon: string; round?: boolean }
 const P = (shape: Shape, w: number, h: number, d: number, body: string, cap: string, ink: string, text: string, icon: string): Product => ({ shape, w, h, d, body, cap, ink, text, icon });
@@ -87,14 +87,17 @@ const SHAPES: Record<Shape, () => G[]> = {
   pump: () => [rbox(1, 0.68, 1, 0, 0, 0.16), lathe([[0.3, 0.66], [0.26, 0.74], [0.13, 0.76], [0.09, 0.78], [0.09, 0.9]], 2), rbox(0.36, 0.09, 0.42, 0.9, 2, 0.04), rbox(0.14, 0.07, 0.5, 0.915, 2, 0.03, 0, 0.36), face(0.76, 0.5, 0, 0.35, 0.505), face(0.76, 0.5, 0, 0.35, -0.505, Math.PI)],
   rolls: () => { const o: G[] = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) o.push(part(new THREE.CylinderGeometry(0.245, 0.245, 0.92, 14).rotateX(Math.PI / 2).translate(-0.25 + i * 0.5, 0.25 + j * 0.5, 0), 3), part(new THREE.CylinderGeometry(0.08, 0.08, 0.93, 10).rotateX(Math.PI / 2).translate(-0.25 + i * 0.5, 0.25 + j * 0.5, 0), 5)); o.push(rbox(1.0, 0.46, 0.94, 0.27, 2, 0.05), face(0.8, 0.44, 0, 0.5, 0.475), face(0.8, 0.44, 0, 0.5, -0.475, Math.PI)); return o; },
   tray: () => [rbox(1, 0.5, 1, 0, 2, 0.12), rbox(0.86, 0.55, 0.82, 0.35, 0, 0.16), rbox(0.2, 0.12, 0.78, 0.82, 3, 0.05, -0.16), rbox(0.1, 0.12, 0.7, 0.82, 3, 0.05, 0.02), part(new THREE.PlaneGeometry(0.36, 0.5).rotateX(-Math.PI / 2).translate(0.24, 0.955, 0.12), 1, true)],
+  ball: () => [part(new THREE.SphereGeometry(0.5, 14, 10).translate(0, 0.5, 0), 0)],
   price: () => [part(new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), 1, true)],
 };
 
 interface Item { m: THREE.InstancedMesh; i: number; x: number; y: number; z: number; ry: number; w: number; h: number; d: number; shape: Shape; loose: Loose | null; shake: number; shakeT: number }
-interface Loose { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3; t: number; down: boolean; want: THREE.Quaternion; low: number }
-const HINTS = BOXES.filter((b) => b.h > 0.5);
+interface Loose { b: Thing; back: number }
+const ROLLS = new Set<Shape>(['can', 'bottle', 'soda', 'jar', 'cup']), LIE = 24, MOST = 130;
+/** A piece of loose fruit. */
+export const fruit = (r: number, c: string, sy = 1): Product => P('ball', r * 2, r * 2 * sy, r * 2, c, c, c, '', '');
 export class Goods {
-  items: Item[] = []; private list: { p: Product; cell: number; x: number; y: number; z: number; ry: number; k: number }[] = []; private busy = new Set<Item>(); private r = rnd(5);
+  items: Item[] = []; private list: { p: Product; cell: number; x: number; y: number; z: number; ry: number; k: number }[] = []; private busy = new Set<Item>(); private r = rnd(5); private world = new Tumbler();
   private M = new THREE.Matrix4(); private S = new THREE.Vector3(); private V = new THREE.Vector3(); private Q = new THREE.Quaternion(); private UP = new THREE.Vector3(0, 1, 0);
   add(p: Product, x: number, y: number, z: number, ry: number, k = 1) { this.list.push({ p, cell: ALL.indexOf(p), x, y, z, ry, k }); }
   price(x: number, y: number, z: number, ry: number) { this.list.push({ p: P('price', 0.17, 0.085, 1, '#fff', '#fff', '#fff', '', ''), cell: COLS * (ROWS - 1) + Math.floor(this.r() * PRICES.length), x, y, z, ry, k: 1 }); }
@@ -120,37 +123,31 @@ export class Goods {
     }
     this.list = [];
   }
-  /** Something heavy hit the shelves at x, z while moving along dx, dz. */
+  /** Something heavy hit the shelves at x, z: things jump off towards the aisle. */
   knock(x: number, z: number, power: number) {
-    const near = this.items.filter((q) => !q.loose && Math.hypot(q.x - x, q.z - z) < 1.7); let left = power > 0.25 ? Math.round(3 + power * 9) : 0;
+    const near = this.items.filter((q) => !q.loose && Math.hypot(q.x - x, q.z - z) < 1.7); let left = power > 0.25 ? Math.round(3 + power * 11) : 0;
     for (const q of near) { q.shake = Math.max(q.shake, power * (1 - Math.hypot(q.x - x, q.z - z) / 1.8)); q.shakeT = 0; this.busy.add(q); }
     for (const q of near.filter((q) => Math.hypot(q.x - x, q.z - z) < 0.95).map((q) => [q, Math.random() + Math.abs(q.y - 1.1) * 0.35] as const).sort((a, b) => a[1] - b[1]).map((e) => e[0])) {
-      if (left-- <= 0) break; const ox = Math.sin(q.ry), oz = Math.cos(q.ry), f = 1.5 + Math.random() * 1.9; // everything faces its aisle
-      q.loose = { p: new THREE.Vector3(q.x, q.y + q.h / 2, q.z), v: new THREE.Vector3(ox * f + (Math.random() - 0.5) * 1.3, 0.6 + Math.random() * 1.6, oz * f + (Math.random() - 0.5) * 1.3), q: new THREE.Quaternion().setFromAxisAngle(this.UP, q.ry), s: new THREE.Vector3(oz * 6 + (Math.random() - 0.5) * 7, (Math.random() - 0.5) * 6, -ox * 6 + (Math.random() - 0.5) * 7), t: -Math.random() * 0.14, down: false, want: new THREE.Quaternion(), low: 0 };
+      if (left-- <= 0) break; const ox = Math.sin(q.ry), oz = Math.cos(q.ry), f = 0.9 + Math.random() * 1.5, side = Math.random() - 0.5; // everything faces its aisle
+      const b = this.world.add(new Thing(q.shape === 'ball' ? 'ball' : ROLLS.has(q.shape) ? 'round' : 'box', q.w, q.shape === 'ball' ? q.w : q.h, q.shape === 'ball' ? q.w : q.d, q.x, q.y + q.h / 2, q.z, q.ry));
+      b.vx = ox * f + oz * side * 1.3; b.vz = oz * f - ox * side * 1.3; b.vy = 0.4 + Math.random() * 1.2; const w = 2 + Math.random() * 6; b.wx = oz * w + side * 5; b.wy = side * 7; b.wz = -ox * w + (Math.random() - 0.5) * 5; b.age = -Math.random() * 0.14;
+      q.loose = { b, back: LIE + Math.random() * 3 };
     }
+    let over = this.world.things.size - MOST; if (over > 0) for (const q of this.busy) if (q.loose && q.loose.b.age < q.loose.back && over-- > 0) q.loose.back = q.loose.b.age; // too much of a mess: the oldest goes back first
   }
-  /** Feet kick whatever lies in the way. Returns how many things just hit the floor. */
-  update(dt: number, people: Iterable<{ x: number; z: number; anim: { vx: number; vz: number; speed: number } }>) {
-    if (!this.busy.size) return 0; let hits = 0; const h = Math.min(dt, 0.04), M = this.M, S = this.S, V = this.V, Q = this.Q, dirty = new Set<THREE.InstancedMesh>(), who = [...people];
+  /** People kick whatever lies in the way. Returns how hard things just hit the floor, or each other. */
+  update(dt: number, people: Iterable<{ x: number; z: number; anim: { vx: number; vz: number } }>) {
+    if (!this.busy.size) return 0; let hits = 0; const M = this.M, S = this.S, V = this.V, Q = this.Q, dirty = new Set<THREE.InstancedMesh>();
+    if (this.world.things.size) this.world.step(dt, [...people].map((a) => ({ x: a.x, z: a.z, vx: a.anim.vx, vz: a.anim.vz })));
     for (const q of this.busy) {
-      const L = q.loose; dirty.add(q.m);
-      if (!L) { q.shakeT += dt; const a = q.shake * Math.exp(-q.shakeT * 6) * 0.13; if (a < 0.002) { this.busy.delete(q); q.shake = 0; } const w = a < 0.002 ? 0 : a * Math.sin(q.shakeT * 38 + q.x * 9); q.m.setMatrixAt(q.i, M.compose(V.set(q.x, q.y + Math.abs(w) * 0.12, q.z), Q.setFromAxisAngle(this.UP, q.ry).multiply(Q2.setFromAxisAngle(FWD, w)), S.set(q.w, q.h, q.d))); continue; }
-      L.t += dt; if (L.t < 0) continue; let grow = 1;
-      if (L.t > 16) { // a shop assistant nobody ever sees puts it back
-        const u = L.t - 16; if (u < 0.3) grow = 1 - u / 0.3; else { const k = Math.min(1, (u - 0.3) / 0.35), s = 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2; q.m.setMatrixAt(q.i, M.compose(V.set(q.x, q.y, q.z), Q.setFromAxisAngle(this.UP, q.ry), S.set(q.w * s, q.h * s, q.d * s).max(TINY))); if (k >= 1) { q.loose = null; q.shake = 0; this.busy.delete(q); } continue; }
+      const L = q.loose;
+      if (!L) { dirty.add(q.m); q.shakeT += dt; const a = q.shake * Math.exp(-q.shakeT * 6) * 0.13; if (a < 0.002) { this.busy.delete(q); q.shake = 0; } const w = a < 0.002 ? 0 : a * Math.sin(q.shakeT * 38 + q.x * 9); q.m.setMatrixAt(q.i, M.compose(V.set(q.x, q.y + Math.abs(w) * 0.12, q.z), Q.setFromAxisAngle(this.UP, q.ry).multiply(Q2.setFromAxisAngle(FWD, w)), S.set(q.w, q.h, q.d))); continue; }
+      const b = L.b; if (b.age < 0) continue; let grow = 1; if (b.hit > 0.9) hits = Math.max(hits, Math.min(1, b.hit / 5)); b.hit = 0;
+      if (b.asleep && b.age < L.back) continue; dirty.add(q.m);
+      if (b.age > L.back) { // a shop assistant nobody ever sees puts it back
+        const u = b.age - L.back; if (u < 0.3) grow = 1 - u / 0.3; else { this.world.things.delete(b); const k = Math.min(1, (u - 0.3) / 0.35), s = 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k - 1) ** 2; b.age += dt; q.m.setMatrixAt(q.i, M.compose(V.set(q.x, q.y, q.z), Q.setFromAxisAngle(this.UP, q.ry), S.set(q.w * s, q.h * s, q.d * s).max(TINY))); if (k >= 1) { q.loose = null; q.shake = 0; this.busy.delete(q); } continue; }
       }
-      const flat = Math.min(q.w, q.d) / 2; for (const a of who) { const dx = L.p.x - a.x, dz = L.p.z - a.z, d = Math.hypot(dx, dz), r = 0.27 + flat; if (d < r && L.p.y < 0.6 && a.anim.speed > 0.25) { const f = 0.7 + a.anim.speed * 0.55; L.v.x = (dx / (d || 1)) * f * 0.6 + a.anim.vx * 0.75; L.v.z = (dz / (d || 1)) * f * 0.6 + a.anim.vz * 0.75; if (L.down && a.anim.speed > 3) { L.down = false; L.v.y = 1.4; L.s.set(L.v.z * 3, (Math.random() - 0.5) * 9, -L.v.x * 3); } } }
-      if (!L.down) {
-        L.v.y -= 13 * h; L.p.addScaledVector(L.v, h); const w = L.s.length(); if (w > 0.01) L.q.premultiply(Q.setFromAxisAngle(V.copy(L.s).divideScalar(w), w * h)); const up = V.set(0, 1, 0).applyQuaternion(L.q), low = Math.abs(up.y) * q.h / 2 + (1 - Math.abs(up.y)) * flat;
-        if (L.p.y < low) { L.p.y = low; if (L.v.y < -1.6) { L.v.y *= -0.34; L.s.multiplyScalar(0.55); L.v.x *= 0.7; L.v.z *= 0.7; hits++; } else { L.down = true; L.v.y = 0; const stand = up.y > 0.8 && q.h < q.w * 1.6; L.low = stand ? q.h / 2 : flat; // settle on a side
-          if (stand) L.want.setFromAxisAngle(this.UP, Math.random() * 6.28); else { const y = up.clone().setY(0).normalize(), zz = new THREE.Vector3(0, V.set(0, 0, 1).applyQuaternion(L.q).y < 0 ? -1 : 1, 0), x = new THREE.Vector3().crossVectors(y, zz); L.want.setFromRotationMatrix(M.makeBasis(x, y, zz)); } if (L.want.dot(L.q) < 0) L.want.set(-L.want.x, -L.want.y, -L.want.z, -L.want.w); } }
-      } else {
-        const sp = Math.hypot(L.v.x, L.v.z), roll = q.shape === 'can' || q.shape === 'bottle' || q.shape === 'soda' || q.shape === 'jar' || q.shape === 'cup'; if (sp > 0.01) { L.p.x += L.v.x * h; L.p.z += L.v.z * h; const k = Math.max(0, 1 - ((roll ? 0.9 : 4) * h) / Math.max(sp, 0.4)); L.v.x *= k; L.v.z *= k; if (roll && L.low < q.h / 2) { Q.setFromAxisAngle(V.set(L.v.z, 0, -L.v.x).normalize(), (sp * h) / flat); L.want.premultiply(Q); L.q.premultiply(Q); if (sp > 0.5) { const y = V.set(0, 1, 0).applyQuaternion(L.want), t = Math.atan2(y.x, y.z) - Math.atan2(L.v.z, -L.v.x); L.want.premultiply(Q.setFromAxisAngle(this.UP, -Math.sin(t) * Math.sign(Math.cos(t) || 1) * h * 5)); } } }
-        L.q.slerp(L.want, 1 - Math.exp(-h * 16)); L.p.y += (L.low - L.p.y) * (1 - Math.exp(-h * 18));
-      }
-      if (L.p.y < 2.9 && L.t > 0.12) for (const b of HINTS) { const m = flat; if (L.p.x > b.x0 - m && L.p.x < b.x1 + m && L.p.z > b.z0 - m && L.p.z < b.z1 + m && L.p.y < b.h) { const l = L.p.x - b.x0 + m, rr = b.x1 + m - L.p.x, u = L.p.z - b.z0 + m, w = b.z1 + m - L.p.z, mn = Math.min(l, rr, u, w), e = Math.min(mn, h * 5); if (mn === l) { L.p.x -= e; L.v.x = -Math.abs(L.v.x) * 0.4; } else if (mn === rr) { L.p.x += e; L.v.x = Math.abs(L.v.x) * 0.4; } else if (mn === u) { L.p.z -= e; L.v.z = -Math.abs(L.v.z) * 0.4; } else { L.p.z += e; L.v.z = Math.abs(L.v.z) * 0.4; } } }
-      L.p.x = Math.max(-HALF_W + 0.2, Math.min(HALF_W - 0.2, L.p.x)); L.p.z = Math.max(-HALF_D + 0.2, Math.min(HALF_D - 0.2, L.p.z));
-      V.set(0, -q.h / 2, 0).applyQuaternion(L.q).multiplyScalar(grow).add(L.p); q.m.setMatrixAt(q.i, M.compose(V, L.q, S.set(q.w * grow, q.h * grow, q.d * grow).max(TINY)));
+      Q.set(b.qx, b.qy, b.qz, b.qw); V.set(0, -q.h / 2, 0).applyQuaternion(Q).multiplyScalar(grow); V.x += b.x; V.y += b.y; V.z += b.z; q.m.setMatrixAt(q.i, M.compose(V, Q, S.set(q.w * grow, q.h * grow, q.d * grow).max(TINY)));
     }
     for (const m of dirty) m.instanceMatrix.needsUpdate = true; return hits;
   }

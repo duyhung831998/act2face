@@ -5,7 +5,7 @@ const base = process.argv[2] ?? 'http://127.0.0.1:8787', rooms = async () => (aw
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const p = await b.newPage({ viewport: { width: 1100, height: 620 } });
 p.on('pageerror', (e) => console.log('PAGEERR', e.message));
-await p.goto(`${base}/?manual`); await p.fill('#name', 'Hùng'); await p.click('#pub');
+await p.goto(`${base}/?manual&menu=create`); await p.fill('#name', 'Hùng'); await p.click('#pub');
 const frames = async (ms) => { const e = Date.now() + ms; while (Date.now() < e) { await p.evaluate(() => window.__game.frame(performance.now(), false)); await p.waitForTimeout(15); } await p.evaluate(() => window.__game.frame(performance.now())); };
 await frames(1500); room = await p.evaluate(() => new URLSearchParams(location.search).get('room'));
 console.log('public list:', await rooms());

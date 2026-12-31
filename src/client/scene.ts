@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { decorate } from './decor.ts';
-import { AISLES, Goods } from './goods.ts';
+import { AISLES, Goods, fruit } from './goods.ts';
 import { LAMPS } from './light.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BOXES, CEILING, DOORS, EXIT, HALF_D, HALF_W, PIT, SHELF_H, STATIONS, WET, ZONES, type Box } from '../shared/map.ts';
@@ -40,7 +40,7 @@ export const PAL = ['#ff6b5e', '#ffc93c', '#37c5b4', '#5a8dee', '#ff9ec4', '#8ed
 
 type Look = 'matte' | 'gloss' | 'metal' | 'glow' | 'glass' | 'air';
 /** Collects still objects and welds them into a few big meshes, so a full shop stays cheap to draw. */
-class Batch {
+export class Batch {
   private sets = new Map<string, THREE.BufferGeometry[]>();
   private c = new THREE.Color();
   add(g: THREE.BufferGeometry, color: string, look: Look = 'matte', shade?: (x: number, y: number, z: number) => number) {
@@ -221,7 +221,7 @@ export function buildScene() {
       case 'stall': case 'pile': {
         const F = [['#ff8a3c', 0.12, 1], ['#e8433f', 0.12, 0.95], ['#8ed16f', 0.13, 1], ['#ffd447', 0.11, 1.3], ['#7c4bb0', 0.09, 1], ['#ff6f91', 0.12, 1]] as [string, number, number][];
         if (b.kind === 'stall') {
-          const zz = d > w; B(x, 0, z, w - 0.1, 0.62, d - 0.1, '#b9824f', 'matte', 0.04); const n = 3; for (let i = 0; i < n; i++) { const px = zz ? x : x - w / 2 + ((i + 0.5) * w) / n, pz = zz ? z - d / 2 + ((i + 0.5) * d) / n : z, f = F[Math.floor(r() * 6)], cw = zz ? w : w / n, cd = zz ? d / n : d; B(px, 0.6, pz, cw - 0.05, 0.2, cd - 0.05, '#dcae7c', 'matte', 0.03); for (let k = 0; k < 26; k++) gs(px + (r() - 0.5) * (cw - 0.36), 0.82 + (k > 15 ? 0.13 : 0) + r() * 0.03, pz + (r() - 0.5) * (cd - 0.36), f[1], r() < 0.12 ? '#8ed16f' : f[0], f[2]); }
+          const zz = d > w; B(x, 0, z, w - 0.1, 0.62, d - 0.1, '#b9824f', 'matte', 0.04); const n = 3; for (let i = 0; i < n; i++) { const px = zz ? x : x - w / 2 + ((i + 0.5) * w) / n, pz = zz ? z - d / 2 + ((i + 0.5) * d) / n : z, f = F[Math.floor(r() * 6)], cw = zz ? w : w / n, cd = zz ? d / n : d; B(px, 0.6, pz, cw - 0.05, 0.2, cd - 0.05, '#dcae7c', 'matte', 0.03); for (let k = 0; k < 26; k++) { const fx = px + (r() - 0.5) * (cw - 0.36), fy = 0.82 + (k > 15 ? 0.13 : 0) + r() * 0.03, fz = pz + (r() - 0.5) * (cd - 0.36); wares.add(fruit(f[1], r() < 0.12 ? '#8ed16f' : f[0], f[2]), fx, fy - f[1] * f[2], fz, zz ? (fx < x ? -Math.PI / 2 : Math.PI / 2) : fz < z ? Math.PI : 0); } }
           for (const [a, q] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) C(x + a * (w / 2 - 0.08), 0, z + q * (d / 2 - 0.08), 0.035, 0.035, 2.35, '#fff3dc', 'matte', 8);
           const stripes = zz ? 7 : 7, c1 = pickC(['#e8483f', '#4e9d3a', '#ff9a4d']); for (let i = 0; i < stripes; i++) { const o = ((i + 0.5) / stripes - 0.5) * ((zz ? d : w) + 0.4), sz = ((zz ? d : w) + 0.4) / stripes; for (const s of [-1, 1]) zz ? B(x + s * 0.38, 2.33, z + o, 0.86, 0.05, sz, i % 2 ? '#fff6e0' : c1, 'matte', 0.01, 0, -s * 0.32) : batch.add(place(new THREE.BoxGeometry(sz, 0.05, 0.86), x + o, 2.35, z + s * 0.38, s * 0.32, 0, 0), i % 2 ? '#fff6e0' : c1); }
         } else { C(x, 0, z, 1.05, 1.1, 0.4, '#b9824f', 'matte', 28); for (let l = 0; l < 4; l++) { const R = 0.82 - l * 0.24, n = Math.max(3, Math.round(R * 14)); for (let i = 0; i < n; i++) { const a = (i / n) * 6.283 + l; S(x + Math.cos(a) * R, 0.55 + l * 0.27, z + Math.sin(a) * R, 0.2, l % 2 ? '#4e9d3a' : '#5fb548', 1, 1, 1); } } S(x, 1.62, z, 0.2, '#ffc93c', 0.9, 1.3, 0.9); for (let i = 0; i < 6; i++) batch.add(place(new THREE.ConeGeometry(0.05, 0.3, 5).translate(0, 0.15, 0).rotateZ(0.5).rotateY(i), x, 1.82, z), '#4e9d3a'); }

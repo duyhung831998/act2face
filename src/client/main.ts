@@ -5,7 +5,8 @@ import { porthole, buildScene, hole, inside, studio } from './scene.ts';
 import { CCTV, drawMap, World, type Ctx } from './world.ts';
 import { Crowd, type Actor } from './characters.ts';
 import { Animator, gaitOf, P } from './pose.ts';
-import { Rig } from './rig.ts';
+import { around, Rig } from './rig.ts';
+import { DISPLAY, Stage } from './stage.ts';
 import { Sample } from './sample.ts';
 import { Fx as Dust } from './fx.ts';
 import { Predictor, Timeline } from './motionview.ts';
@@ -15,7 +16,7 @@ import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared
 import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
 import { RIM, RIM_AT, type Rims } from './outline.ts';
 import { icon, ITEMS, Things } from './items.ts';
-import { BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
+import { crateAt, CRATES, BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const q = new URLSearchParams(location.search);
@@ -28,7 +29,7 @@ const opt = { sfx: 80, music: 50, sens: 100, sharp: 1, ...(() => { try { return 
 const applyOpt = () => { volume.sfx = opt.sfx / 100; volume.music = opt.music / 100; setVolume(); store.set('caidat', JSON.stringify(opt)); };
 applyOpt();
 
-await Promise.all(['600', '800'].map((w) => document.fonts.load(`${w} 20px "Baloo 2"`, 'Siêu thị ạ')).map((p) => p.catch(() => 0)));
+await Promise.all(['600', '800'].map((w) => document.fonts.load(`${w} 20px "Baloo 2"`, 'Siêu thị ạ')).concat(document.fonts.load(`20px ${DISPLAY}`, 'Siêu thị ạ')).map((p) => p.catch(() => 0)));
 
 // ---------- picture ----------
 const canvas = $<HTMLCanvasElement>('view');
@@ -45,6 +46,7 @@ let ratio = Math.min(devicePixelRatio, 1.75) * opt.sharp;
 function resize() { renderer.setPixelRatio(ratio); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 renderer.compile(scene, camera);
+const stage = MAU ? null : new Stage(scene.environment);
 
 // ---------- game state ----------
 let link: Link | null = null, state: State | null = null, snap: Snap | null = null, me = 0, selfId = 0, room = '', soloMode = false;
@@ -115,6 +117,9 @@ function fx(m: Fx) {
     case 'drop': sfx.box(x, z, false); { const me = actors.get(selfId); if (!g && me && Math.hypot(me.x - x, me.z - z) < 4) banner('Đã thả ma nơ canh xuống. Hai người giữ E để khiêng tiếp.'); } break;
     case 'lamp': sfx.lamp(x, z); if (g) banner('Đèn soi đang bật: tìm bàn tay phát sáng!'); else banner('Bảo vệ bật đèn soi, ai vừa phá đồ thì tránh xa!', 'bad'); break;
     case 'slip': slipped.set(m.b!, now); things.slip(m.n!, x, z); sfx.slip(x, z); if (m.b === selfId) banner('Giẫm phải vỏ chuối!', 'bad'); break;
+    case 'crash': { // into the shelves at a run
+      const far = Math.hypot(x - focus.x, z - focus.z); wares.knock(x, z, m.n ?? 1); dust.smack(x, 0.9, z, 1); sfx.crash(x, z); if (far < 6) dust.shake = Math.max(dust.shake, (1 - far / 6) * 0.9); if (m.b === selfId && !g) banner('Chạy húc vào kệ rồi!', 'bad'); break; }
+    case 'bump': { const far = Math.hypot(x - focus.x, z - focus.z); dust.smack(x, 0.8, z, 1); sfx.push(x, z, true); if (far < 5) dust.shake = Math.max(dust.shake, (1 - far / 5) * 0.7); break; }
     case 'door': world.door(x, z, now); sfx.door(x, z); break;
     case 'dress': world.dress(now); sfx.curtain(x, z); break;
     case 'open': announce('Siêu thị sắp đóng cửa, mời quý khách ra về'); banner(g ? 'Chúng nó phá đủ rồi! Chặn ở cửa ra!' : 'Phá đủ rồi! Đi ra cửa như khách bình thường', g ? 'bad' : 'good'); break;
@@ -130,36 +135,43 @@ const panel = $('panel');
 let myName = store.get('ten') ?? '', overlay = '';
 const newCode = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
 let listT = 0;
-function menu() {
-  state = null; $('hud').hidden = true; $('cover').hidden = true; endDraw(); play('lobby'); chatter(false);
-  const asked = (q.get('room') ?? '').toUpperCase();
-  const solos = `<p class="tight">Tập một mình với máy:</p><div class="row"><button class="teal" id="sa">Làm kẻ phá hoại</button><button class="blue" id="sg">Làm bảo vệ</button></div>
-    <div class="row gap"><button id="how">Cách chơi</button><button id="set">Cài đặt</button></div>`;
+/** The front of the game: a title card, then price tags to pick from. ?menu=solo opens a page directly. */
+let opened = q.has('menu') || q.has('room'), page = q.get('menu') || 'home', fromKeys = false;
+const tag = (id: string, text: string, note = '', cls = '') => `<button class="tag ${cls}" id="${id}"><b>${text}</b>${note ? `<small>${note}</small>` : ''}</button>`;
+function menu(to = page) {
+  const was = page; page = to; state = null; $('hud').hidden = true; $('cover').hidden = true; endDraw(); play('lobby'); chatter(false); clearInterval(listT);
   if (MAU) {
     panel.innerHTML = `<div class="card"><h1>Góc mẫu</h1><p>Khu Hàng khô với ánh sáng, nhân vật, cú ngã và hàng hóa làm mới. Không tính giờ, không bị bắt: cứ đi lại và xô người vào kệ.</p><div class="row"><button class="main" id="sa">Vào xem</button></div><div class="row gap"><button id="set">Cài đặt</button></div></div>`;
     $('sa').onclick = () => { unlock(); soloMode = true; panel.innerHTML = ''; link = solo('Khách', false, handlers, LAG, JITTER); canvas.focus(); }; $('set').onclick = () => { unlock(); show('set'); }; return;
   }
-  const head = `<h1>Kẻ Phá Hoại</h1><p>Giả làm khách siêu thị, lén phá phách, đừng để bảo vệ tóm.</p>
-    <label>Tên của bạn<input id="name" maxlength="16" value="${esc(myName)}" placeholder="Ví dụ: Tèo"></label>`;
-  panel.innerHTML = SOLO_ONLY ? `<div class="card">${head}${solos}</div>`
-    : asked ? `<div class="card">${head}<div class="row"><button class="main" id="go">Vào phòng ${esc(asked)}</button></div><div class="row gap"><button id="other">Phòng khác</button></div><hr>${solos}</div>`
-    : `<div class="card wide"><div class="cols"><section>${head}
-        <h3>Tạo phòng</h3><div class="row pair"><button class="main" id="pub">Công khai<small>Ai cũng thấy và vào được</small></button><button class="main" id="priv">Riêng tư<small>Chỉ vào bằng mã hoặc link</small></button></div><hr>${solos}</section>
-      <section><h3>Vào bằng mã phòng</h3><form class="row" id="byCode"><input id="code" maxlength="8" placeholder="Ví dụ: K7M2P" autocomplete="off" style="flex:1 1 120px;width:120px;text-transform:uppercase"><button>Vào</button></form>
-        <h3 class="gap2">Phòng công khai</h3><div id="rooms"><p>Đang tìm phòng…</p></div></section></div></div>`;
+  stage!.open = opened ? 1 : 0;
+  if (!opened) { panel.innerHTML = '<button class="press" id="press">Bấm phím bất kỳ để bắt đầu</button>'; return; }
+  const asked = (q.get('room') ?? '').toUpperCase(), typed = $<HTMLInputElement>('name')?.value; if (typed !== undefined) myName = typed.trim() || myName;
+  const extra = tag('how', 'Cách chơi', '', 'thin') + tag('set', 'Cài đặt', '', 'thin'), solos = tag('sa', 'Làm kẻ phá hoại', 'Trà trộn vào đám khách rồi quậy', 'red') + tag('sg', 'Làm bảo vệ', 'Tìm người thật và thổi còi', 'blue'), goBack = '<button class="back" id="back">Quay lại</button>';
+  const pages: Record<string, string> = {
+    home: SOLO_ONLY ? solos + extra : (asked ? tag('go', `Vào phòng ${esc(asked)}`, 'Bạn bè đang chờ', 'red') + tag('other', 'Phòng khác', '', 'yellow') : tag('make', 'Tạo phòng', 'Rủ bạn bè, tối đa 7 người', 'red') + tag('find', 'Tìm phòng', 'Nhập mã hoặc vào phòng đang mở', 'yellow')) + tag('bots', 'Tập với máy', '', 'blue') + extra,
+    create: tag('priv', 'Riêng tư', 'Chỉ vào được bằng mã hoặc link', 'red') + tag('pub', 'Công khai', 'Ai cũng thấy và vào được', 'yellow') + goBack,
+    solo: solos + goBack,
+    find: `<div class="bill"><h2>Tìm phòng</h2><form class="row" id="byCode"><input id="code" maxlength="8" placeholder="Mã phòng" aria-label="Mã phòng" autocomplete="off"><button class="main">Vào</button></form><h3>Phòng đang mở</h3><div id="rooms"><p>Đang tìm phòng…</p></div></div>${goBack}`,
+  };
+  if (!pages[page] || (SOLO_ONLY && page !== 'home')) page = 'home';
+  panel.innerHTML = `<nav class="front ${was === page ? 'in' : ''}"><label class="badge"><span>Xin chào, tôi là</span><input id="name" maxlength="16" value="${esc(myName)}" placeholder="Tên của bạn" autocomplete="off"></label><div class="tags">${pages[page]}</div></nav>`;
   const name = () => { myName = $<HTMLInputElement>('name').value.trim() || 'Khách'; store.set('ten', myName); unlock(); return myName; };
   const enter = (code: string, pub?: boolean) => {
     if (!/^[A-Z0-9]{4,8}$/.test(code)) { $('status').textContent = 'Mã phòng gồm 4–8 chữ hoặc số.'; return; }
     clearInterval(listT); $('status').textContent = '';
     if ($('name')) name(); room = code; soloMode = false; history.replaceState(null, '', `?room=${code}${LAG ? '&lag=' + LAG : ''}${JITTER ? '&jitter=' + JITTER : ''}`);
-    panel.innerHTML = ''; link = online(code, () => myName, handlers, LAG, JITTER, pub, () => enter(newCode(), pub));
+    panel.innerHTML = '<p class="wait alone">Đang vào phòng…</p>'; link = online(code, () => myName, handlers, LAG, JITTER, pub, () => enter(newCode(), pub));
   };
   const start = (g: boolean) => { clearInterval(listT); soloMode = true; const n = name(); panel.innerHTML = ''; link = solo(n, g, handlers, LAG, JITTER); canvas.focus(); };
-  $('sa').onclick = () => start(false); $('sg').onclick = () => start(true); $('how').onclick = () => { unlock(); show('how'); }; $('set').onclick = () => { unlock(); show('set'); };
-  clearInterval(listT);
-  if (SOLO_ONLY) return;
-  if (asked) { $('go').onclick = () => enter(asked); $('other').onclick = () => { q.delete('room'); history.replaceState(null, '', location.pathname); menu(); }; return; }
-  $('pub').onclick = () => enter(newCode(), true); $('priv').onclick = () => enter(newCode(), false);
+  const on = (id: string, f: () => void) => { const b = $(id); if (b) b.onclick = () => { unlock(); sfx.beep(); f(); }; };
+  on('make', () => menu('create')); on('find', () => menu('find')); on('bots', () => menu('solo')); on('back', () => menu('home'));
+  on('sa', () => start(false)); on('sg', () => start(true)); on('how', () => show('how')); on('set', () => show('set'));
+  on('go', () => enter(asked)); on('other', () => { q.delete('room'); history.replaceState(null, '', location.pathname); menu('home'); });
+  on('pub', () => enter(newCode(), true)); on('priv', () => enter(newCode(), false));
+  for (const b of panel.querySelectorAll<HTMLElement>('.tag')) b.onpointerenter = () => sfx.beep();
+  if (page === 'find') $('code').focus(); else if (fromKeys) panel.querySelector<HTMLElement>('.tag')?.focus();
+  if (page !== 'find') return;
   $('byCode').onsubmit = (e) => { e.preventDefault(); enter($<HTMLInputElement>('code').value.trim().toUpperCase()); };
   const list = async () => {
     let html = '<p>Không tải được danh sách phòng.</p>';
@@ -173,6 +185,17 @@ function menu() {
   };
   void list(); listT = window.setInterval(() => { if (!document.hidden) void list(); }, 4000);
 }
+/** Any key or click lifts the title card; then arrows, Enter and Esc work the menu. */
+const openUp = (keys: boolean) => { if (opened || MAU) return false; opened = true; fromKeys = keys; unlock(); sfx.whistle(0, 0); menu('home'); return true; };
+addEventListener('pointerdown', () => { if (!openUp(false)) fromKeys = false; });
+addEventListener('keydown', (e) => {
+  if (MAU || (state && state.phase !== PHASE.LOBBY) || e.repeat && e.code !== 'ArrowDown' && e.code !== 'ArrowUp') return;
+  if (!opened) { if (!['Tab', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'AltLeft', 'MetaLeft', 'F5', 'F11', 'F12'].includes(e.code) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); openUp(true); } return; }
+  if (e.code === 'Escape') { if (overlay) show(''); else if (!state && $('back')) $('back').click(); return; }
+  if (state || overlay || (e.code !== 'ArrowDown' && e.code !== 'ArrowUp')) return;
+  const l = [...panel.querySelectorAll<HTMLElement>('#name, .tag, #code, .bill button, .back')], i = l.indexOf(document.activeElement as HTMLElement); e.preventDefault(); fromKeys = true;
+  l[(i + (e.code === 'ArrowDown' ? 1 : l.length - 1) + (i < 0 && e.code === 'ArrowUp' ? 1 : 0)) % l.length]?.focus(); sfx.beep();
+});
 
 // ---------- drawing lots: who is the guard this round? ----------
 let drawT = 0;
@@ -202,8 +225,8 @@ const k = (s: string) => `<kbd>${s}</kbd>`;
 function show(what: string) {
   overlay = what; const o = $('over'); o.hidden = !what; if (!what) return;
   document.exitPointerLock?.();
-  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá và đồ nhặt, viền xanh là cửa kho, phòng thử, bàn camera và đồ của bảo vệ.</p><div class="cols">
-    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách ít khi chạy, hay dừng lại ngắm đồ.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
+  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá, viền xanh là đồ nhặt, cửa kho, phòng thử và bàn camera. Chạy thì phải nhìn đường: đâm vào người là cả hai cùng ngã, húc vào kệ là ngã và hàng đổ đầy sàn. Riêng bảo vệ chỉ khựng lại.</p><div class="cols">
+    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách không bao giờ chạy, hay dừng lại ngắm đồ, nên ai chạy là lộ ngay.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng phím hiện trên màn hình.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
     <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')} để hỏi thăm. Ai trả lời sai thì đáng nghi.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
     <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
     <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
@@ -223,13 +246,17 @@ function show(what: string) {
   }
   $('ok').onclick = () => show('');
 }
-function leave() { show(''); link?.close(); link = null; snap = null; ents.clear(); fresh(); world.reset(); things.reset(); slipped.clear(); if (!soloMode) history.replaceState(null, '', location.pathname); q.delete('room'); menu(); }
+function leave() { show(''); link?.close(); link = null; snap = null; ents.clear(); fresh(); world.reset(); things.reset(); slipped.clear(); if (!soloMode) history.replaceState(null, '', location.pathname); q.delete('room'); fromKeys = false; menu('home'); }
 $('gear').onclick = () => show('set');
 
 const KEYS = {
   move: `<span>${k('WASD')}đi</span><span>${k('Shift')}chạy</span>`,
   act: `<span>${k('1')}ngắm</span><span>${k('2')}gãi đầu</span><span>${k('3')}điện thoại</span><span>${k('4')}đơ</span>`,
 };
+/** Name plates stand under the people they belong to. */
+function place() {
+  const l = panel.querySelectorAll<HTMLElement>('.seats li'); l.forEach((li, i) => { const p = stage!.plate(i); li.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px) translateX(-50%)`; li.style.width = `${Math.min(170, p.w - 6).toFixed(0)}px`; });
+}
 function ui() {
   if (!state) return;
   const p = mine(), ph = state.phase, live = isLive(ph), playing = ph === PHASE.PREP || live, out = !!(p?.caught || p?.escaped);
@@ -248,21 +275,21 @@ function ui() {
   const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span><b>${x.score}</b></li>`).join('');
   if (ph === PHASE.LOBBY) {
     document.exitPointerLock?.();
-    if (soloMode) { panel.innerHTML = ''; return; } // practice goes straight into the round
+    if (soloMode || MAU) { panel.innerHTML = ''; return; } // practice goes straight into the round
     const host = !!p?.host, n = state.players.length, lastBot = state.players.findLast((x) => x.bot);
     const seats = Array.from({ length: MAX }, (_, i) => {
       const x = state!.players[i];
-      if (!x) return `<li class="free"><i></i><span>Chỗ trống</span>${host && i === n ? '<button id="bot">Thêm máy</button>' : ''}</li>`;
+      if (!x) return `<li class="free">${host && i === n ? '<button id="bot">Thêm máy</button>' : ''}</li>`;
       const tag = [x.pid === me ? 'bạn' : '', x.host ? 'chủ phòng' : '', x.bot ? 'máy' : ''].filter(Boolean).join(', ');
-      return `<li><i class="s${i}">${esc([...x.name][0] ?? '?')}</i><span><b>${esc(x.name)}</b>${tag ? `<small>${tag}</small>` : ''}</span>${x.pid === me ? '<button id="rename">Đổi tên</button>' : ''}${host && x === lastBot ? '<button id="nobot">Bớt</button>' : ''}</li>`;
+      return `<li style="--c:${Stage.ink(i)}" class="${x.pid === me ? 'me' : ''}"><b>${esc(x.name)}</b>${tag ? `<small>${tag}</small>` : ''}${x.pid === me ? '<button id="rename">Đổi tên</button>' : ''}${host && x === lastBot ? '<button id="nobot">Bớt máy</button>' : ''}</li>`;
     }).join('');
-    panel.innerHTML = `<div class="card wide room"><div class="cols"><section><h2>Phòng chờ</h2><p class="tight">Mã phòng, đọc cho bạn bè nhập:</p><div class="bigcode">${room}</div>
-      <button class="teal full" id="copy">Chép link mời</button>
-      ${host ? `<div class="seg"><button id="vis1" class="${state.pub ? 'on' : ''}" aria-pressed="${state.pub}">Công khai</button><button id="vis0" class="${state.pub ? '' : 'on'}" aria-pressed="${!state.pub}">Riêng tư</button></div>` : ''}
-      <p>${state.pub ? 'Phòng công khai: ai cũng thấy và vào được.' : 'Phòng riêng tư: chỉ vào bằng mã hoặc link.'}</p>
-      <div class="row"><button id="how2">Cách chơi</button><button id="set2">Cài đặt</button><button id="out2">Rời phòng</button></div></section>
-      <section><h3>Người chơi ${n}/${MAX}</h3><ul class="seats">${seats}</ul>
-      ${host ? `<button class="main full" id="start" ${n < 2 ? 'disabled' : ''}>Chơi</button><p class="tight note">${n < 2 ? 'Cần ít nhất 2 người. Rủ thêm bạn hoặc thêm máy.' : 'Bấm Chơi là bốc thăm ai làm bảo vệ rồi vào siêu thị.' + (n >= MAX ? ' Đủ 7 người nên có 2 bảo vệ.' : ' Đủ 7 người thì có 2 bảo vệ.')}</p>` : '<p class="wait">Chờ chủ phòng bấm Chơi…</p>'}</section></div></div>`;
+    const hadFocus = document.activeElement?.id;
+    panel.innerHTML = `<div class="room"><header><div class="ticket"><span>Mã phòng</span><b class="bigcode">${room}</b><button id="copy">Chép link mời</button></div>
+      <div class="vis">${host ? `<div class="seg"><button id="vis1" class="${state.pub ? 'on' : ''}" aria-pressed="${state.pub}">Công khai</button><button id="vis0" class="${state.pub ? '' : 'on'}" aria-pressed="${!state.pub}">Riêng tư</button></div>` : ''}<p>${state.pub ? 'Phòng công khai: ai cũng thấy và vào được.' : 'Phòng riêng tư: chỉ vào bằng mã hoặc link.'}</p></div>
+      <div class="tools"><button id="how2">Cách chơi</button><button id="set2">Cài đặt</button><button id="out2">Rời phòng</button></div></header>
+      <ul class="seats">${seats}</ul>
+      <footer>${host ? `<button class="go" id="start" ${n < 2 ? 'disabled' : ''}>Chơi!</button>` : '<p class="wait">Chờ chủ phòng bấm Chơi…</p>'}<p class="note">${n < 2 ? 'Cần ít nhất 2 người. Rủ thêm bạn hoặc thêm máy.' : `Vào trận, ngoại hình mỗi người được bốc ngẫu nhiên. Chỉ đồng đội nhận ra nhau.${n >= MAX ? ' Đủ 7 người nên có 2 bảo vệ.' : ''}`}</p></footer></div>`;
+    place(); if (hadFocus) $(hadFocus)?.focus();
     $('copy').onclick = async () => { const u = `${location.origin}/?room=${room}`; try { await navigator.clipboard.writeText(u); $('copy').textContent = 'Đã chép!'; } catch { $('status').textContent = 'Link mời: ' + u; } };
     $('rename').onclick = () => show('name'); $('how2').onclick = () => show('how'); $('set2').onclick = () => show('set'); $('out2').onclick = leave;
     if (host) {
@@ -383,7 +410,7 @@ function minimap(now: number) {
   const g = mapG, guard = amGuard(); g.drawImage(mapBase, 0, 0); g.textAlign = 'center'; g.textBaseline = 'middle';
   const dot = (x: number, z: number, r: number, c: string, t = '') => { g.fillStyle = '#fff'; g.beginPath(); g.arc(MX(x), MZ(z), r + 3, 0, 7); g.fill(); g.fillStyle = c; g.beginPath(); g.arc(MX(x), MZ(z), r, 0, 7); g.fill(); if (t) { g.fillStyle = '#fff'; g.font = `800 ${r * 1.7}px "Baloo 2"`; g.fillText(t, MX(x), MZ(z) + 1.5); } };
   { const d = DROPS[world.mannequin.to]; if (!guard && d && world.mannequin.s === 'carry') dot(d.x, d.z, 15, '#d99a00', '★'); }
-  if (!guard && state) { STATIONS.forEach((s, i) => { if (i < 7 && !((snap!.done >> i) & 1)) { const m = i === ST.MANNEQUIN ? world.mannequin : s; dot(m.x, m.z, 12, '#e8483f', String(i + 1)); } }); for (const p of state.players) { const a = p.pid !== me && p.ent ? actors.get(p.ent) : null; if (a && !p.guard) dot(a.x, a.z, 8, '#1f8f84'); } }
+  if (!guard && state) { STATIONS.forEach((s, i) => { if (i < 7 && !((snap!.done >> i) & 1)) { const m = i === ST.MANNEQUIN ? world.mannequin : s; dot(m.x, m.z, 12, '#e8483f', String(i + 1)); } }); for (const p of state.players) { const a = p.pid !== me && p.ent ? actors.get(p.ent) : null; if (a && !p.guard) dot(a.x, a.z, 8, '#178048'); } }
   for (const p of pins) { g.strokeStyle = '#e8483f'; g.lineWidth = 6; g.beginPath(); g.arc(MX(p.x), MZ(p.z), 12 + ((now * 22) % 20), 0, 7); g.stroke(); dot(p.x, p.z, 9, '#e8483f', '!'); }
   const a = actors.get(selfId); if (a) { g.save(); g.translate(MX(a.x), MZ(a.z)); g.rotate(Math.PI - a.yaw); g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -17); g.lineTo(12, 13); g.lineTo(-12, 13); g.fill(); g.fillStyle = guard ? '#2c5fae' : '#33241f'; g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 9); g.lineTo(-7, 9); g.fill(); g.restore(); }
 }
@@ -453,7 +480,7 @@ const steps = new Map<number, number>();
 function drawActor(a: Actor, dt: number, mode: number, flag: number, x: number, z: number, yaw: number, slippy = false) {
   let dx = x - a.x, dz = z - a.z; if (Math.hypot(dx, dz) > 2) dx = dz = 0;
   a.x = x; a.z = z; a.yaw = yaw; a.paper = !!(flag & 2);
-  a.anim.gait = gaitOf(a); a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7, lamp: !!(flag & 256) }); a.lit = !!(flag & 128);
+  a.anim.gait = gaitOf(a); a.anim.update(dt, mode, dx, dz, yaw, { belly: !!(flag & 1), haul: !!(flag & 8), pit: inPit(a), cheeks: ((flag >> 4) & 7) / 7, lamp: !!(flag & 256) }); a.lit = !!(flag & 128); if (!a.anim.box) a.crate = undefined; else a.crate ??= CRATES[crateAt(a.x, a.z)]; // seen or not, it keeps the look of where it was put on
   const rig = (a.rig ??= new Rig()); rig.update(a, dt, dx, dz, inWet(a) || slippy);
   const e = rig.event, far = Math.hypot(a.x - focus.x, a.z - focus.z); // bodies raise dust and empty shelves
   if (e.thud) { dust.thud(e.x, e.z, e.thud); dust.smack(e.x, 0.45, e.z, e.thud * 0.7); wares.knock(e.x, e.z, e.thud * 0.22); if (far < 9) sfx.thud(e.x, e.z, 0.5); if (far < 5) dust.shake = Math.max(dust.shake, (1 - far / 5) * 0.8 * e.thud); }
@@ -479,10 +506,16 @@ export function frame(nowMs: number, draw = true) {
   MAU?.update(dt, me); time.advance(now, dt);
   const ph = state?.phase ?? -1, live = isLive(ph);
 
+  if (stage && (!state || (ph === PHASE.LOBBY && !soloMode))) { // outside a round there is no shop to look at
+    stage.frame(dt, state ? state.players.map((p) => ({ pid: p.pid, me: p.pid === me })) : null); if (state) place();
+    for (const [key, el] of tags) { el.remove(); tags.delete(key); } play('lobby'); chatter(false); if (draw) stage.render(renderer); return;
+  }
+
   // replay of whistle moments, during the reveal
   if (ph === PHASE.REVEAL && !replay && queue.length) { const clip = queue.shift()!; if (clip.frames.length > 10) { const tl = new Timeline(); tl.frames = clip.frames; tl.clock = clip.frames[0].t; replay = { clip, tl, actors: new Map() }; camCut = true; } }
   if (replay) { replay.tl.clock += dt * 0.85; if (replay.tl.clock > replay.clip.frames.at(-1)!.t + 0.4) { replay = null; camCut = true; } }
 
+  around.length = 0; for (const a of (replay ? replay.actors : actors).values()) if (!a.rig?.limp && a.anim.box === 0) around.push({ x: a.x, z: a.z, r: a.guard ? 0.27 : 0.24, id: a });
   for (const [id, info] of ents) {
     const own = id === selfId && pred.body;
     if (own) pred.view(tmp); else if (!time.sample(id, tmp)) continue;
@@ -528,7 +561,7 @@ export function frame(nowMs: number, draw = true) {
   { const a = guardsA.find((q) => q.anim.lamp > 0.3 && q.rig), g = a ? { hand: a.rig!.hand[1], yaw: a.yaw } : null; things.update(dt, now, !!mine()?.guard, live && !cctv ? g : null, live && self && !cctv && pred.body && !pred.body.item && pred.body.load !== 2 && pred.body.mode !== MODE.BOX ? things.near(self.x, self.z, !!mine()?.guard, 2.4) : null, eye); }
 
   world.update(ctx);
-  world.outline(dt, now, rims(self && live && !cctv ? self : null)); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z); } }
+  world.outline(dt, now, rims(self && live && !cctv ? self : null)); dust.update(dt, eye); { const n = wares.update(dt, cast.values()); if (n && now - clack > 0.07) { clack = now; sfx.clack(focus.x, focus.z, n); } }
 
   // sounds of people nearby
   for (const [id, a] of actors) {
@@ -573,5 +606,5 @@ export function frame(nowMs: number, draw = true) {
 menu(); void starAt;
 // Hooks for automated checks (frame-by-frame capture).
 const w = window as unknown as Record<string, unknown>;
-w.__game = { inside, lighter, frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, Rig, dust, wares, eye, look };
+w.__game = { inside, stage, lighter, frame, get actors() { return actors; }, time, pred, get state() { return state; }, get snap() { return snap; }, get link() { return link; }, down, MODE, renderer, cam: (y: number, p: number) => { camYaw = y; camPitch = p; }, crowd, scene, camera, world, Animator, Rig, dust, wares, eye, look };
 if (!q.has('manual')) renderer.setAnimationLoop((t) => frame(t));

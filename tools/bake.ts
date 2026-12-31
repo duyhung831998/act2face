@@ -3,6 +3,8 @@
 // usage: node tools/bake.ts
 import { writeFileSync } from 'node:fs';
 import { MeshoptSimplifier } from 'meshoptimizer';
+import { heads, type Piece } from './heads.ts';
+import { SPECIES } from '../src/client/species.ts';
 import { B, BUILDS, HEAD_R, rest, SEG, type Build } from '../src/client/builds.ts';
 
 type V = [number, number, number]; type F = (x: number, y: number, z: number) => number;
@@ -50,23 +52,21 @@ function body(b: Build): F {
   const J = rest(b), cy = J.chest[1], T = b.ty, X = b.tx, Z = b.tz, R = HEAD_R * b.head, [hx, hy, hz] = J.head;
   const belly = ell(0, cy + 0.07 * T, 0.012 + b.belly * 0.55, 0.245 * X, 0.2 * T, 0.215 * Z + b.belly * 0.5), chest = ell(0, cy + 0.235 * T, 0, 0.205 * X * b.chest, 0.185 * T, 0.175 * Z * b.chest), pelvis = ell(0, b.hip - 0.01, 0, 0.225 * X, 0.135, 0.195 * Z + b.belly * 0.3);
   const yoke = limb([-J.L.sh[0] * 0.72, J.L.sh[1] + 0.005, -0.005], [J.L.sh[0] * 0.72, J.L.sh[1] + 0.005, -0.005], 0.082 * b.chest, 0.082 * b.chest);
-  const neck = limb([0, cy + 0.36 * T, 0], [0, hy - R * 0.6, 0.004], 0.085, 0.092), collar = ell(0, cy + 0.415 * T, 0.004, 0.128, 0.03, 0.122);
-  const skull = ell(hx, hy, hz, R, R * 0.965, R * 0.955), jaw = ell(hx, hy - R * 0.32, hz + R * 0.1, R * 0.86, R * 0.62, R * 0.84), nose = ell(hx, hy - 0.02 * b.head, hz + R * 0.965, 0.046, 0.04, 0.04), ears = [1, -1].map((s) => { const o = ell(s * R * 0.985, hy - 0.015, hz - 0.01, 0.036, 0.062, 0.047), i = ell(s * R * 1.09, hy - 0.012, hz + 0.022, 0.02, 0.034, 0.028); return ((x, y, z) => smax(o(x, y, z), -i(x, y, z), 0.014)) as F; });
+  const neck = limb([0, cy + 0.34 * T, 0], [0, hy - R * 0.45, 0.004], 0.1, 0.1), collar = ell(0, cy + 0.415 * T, 0.004, 0.138, 0.034, 0.13); void hx; void hz;
   const arms = [1, -1].map((s) => {
     const q = s > 0 ? J.L : J.R, d: V = [s * 0.8, -0.6, 0], l = SEG * b.arm, w = 0.9 + 0.1 * X * b.chest, fwd: V = [0, 0, 1], up: V = [s * 0.6, 0.8, 0]; // fwd: thumb side
-    const sleeve = limb(add(q.sh, d, -0.03), add(q.sh, d, l * 1.02), 0.083 * w, 0.074 * w), cut = (x: number, y: number, z: number) => (x - q.sh[0]) * d[0] + (y - q.sh[1]) * d[1] - l * 0.98;
-    const fore = limb(add(q.sh, d, l * 0.75), add(q.sh, d, l * 1.93), 0.055 * w, 0.044 * w), H = q.hand, palm = ell(H[0] + d[0] * 0.016, H[1] + d[1] * 0.016, 0.0, 0.058, 0.058, 0.056);
-    const fing = [-1, 0, 1].map((k) => { const a: V = [H[0] + d[0] * 0.035, H[1] + d[1] * 0.035, k * 0.03], e: V = [H[0] + d[0] * (0.09 - abs(k) * 0.01) - up[0] * 0.012, H[1] + d[1] * (0.09 - abs(k) * 0.01) - up[1] * 0.012, k * 0.036]; return limb(a, e, 0.024, 0.021); }), th = limb(add([H[0], H[1], 0.03], d, 0.0), [H[0] + d[0] * 0.05, H[1] + d[1] * 0.05, 0.078], 0.024, 0.021); void fwd;
-    return { sleeve: ((x, y, z) => smax(sleeve(x, y, z), cut(x, y, z), 0.016)) as F, skin: ((x, y, z) => { let v = smin(fore(x, y, z), palm(x, y, z), 0.035), g = min(fing[0](x, y, z), fing[1](x, y, z), fing[2](x, y, z)); v = smin(v, g, 0.014); return smin(v, th(x, y, z), 0.022); }) as F };
+    const sleeve = limb(add(q.sh, d, -0.03), add(q.sh, d, l * 1.02), 0.09 * w, 0.086 * w), cut = (x: number, y: number, z: number) => (x - q.sh[0]) * d[0] + (y - q.sh[1]) * d[1] - l * 0.98;
+    const fore = limb(add(q.sh, d, l * 0.75), add(q.sh, d, l * 1.93), 0.062 * w, 0.054 * w), H = q.hand, palm = ell(H[0] + d[0] * 0.03, H[1] + d[1] * 0.03, 0.0, 0.074, 0.074, 0.07);
+    const th = limb(add([H[0], H[1], 0.035], d, 0.0), [H[0] + d[0] * 0.045, H[1] + d[1] * 0.045, 0.092], 0.032, 0.029); void fwd; void up;
+    return { sleeve: ((x, y, z) => smax(sleeve(x, y, z), cut(x, y, z), 0.016)) as F, skin: ((x, y, z) => { return smin(smin(fore(x, y, z), palm(x, y, z), 0.03), th(x, y, z), 0.02); }) as F };
   });
-  const legs = [1, -1].map((s) => { const q = s > 0 ? J.L : J.R, w = b.leg; const leg = limb([q.hip[0], q.hip[1] + 0.02, 0], [q.ankle[0], 0.1, -0.003], 0.108 * w, 0.074 * w), ank = limb([q.ankle[0], 0.17, 0], [q.ankle[0], 0.06, 0], 0.05, 0.05), toe = ell(q.ankle[0] + s * 0.004, 0.052, 0.062, 0.078, 0.056, 0.115), heel = ell(q.ankle[0], 0.066, -0.02, 0.07, 0.07, 0.078), sole = ell(q.ankle[0] + s * 0.004, 0.02, 0.035, 0.088, 0.03, 0.142);
+  const legs = [1, -1].map((s) => { const q = s > 0 ? J.L : J.R, w = b.leg; const leg = limb([q.hip[0], q.hip[1] + 0.02, 0], [q.ankle[0], 0.1, -0.003], 0.118 * w, 0.092 * w), ank = limb([q.ankle[0], 0.17, 0], [q.ankle[0], 0.06, 0], 0.062, 0.062), toe = ell(q.ankle[0] + s * 0.006, 0.06, 0.065, 0.092, 0.068, 0.112), heel = ell(q.ankle[0], 0.072, -0.02, 0.082, 0.078, 0.084), sole = ell(q.ankle[0] + s * 0.006, 0.022, 0.035, 0.1, 0.03, 0.142);
     return { leg: ((x, y, z) => smax(leg(x, y, z), CUFF - 0.008 - y, 0.014)) as F, shoe: ((x, y, z) => { let v = smin(toe(x, y, z), heel(x, y, z), 0.05); v = smin(v, smax(sole(x, y, z), -0.0 - y, 0.01), 0.008); return smin(smax(v, -y, 0.012), ank(x, y, z), 0.02); }) as F }; });
   return (x, y, z) => {
     let shirt = smin(smin(belly(x, y, z), chest(x, y, z), 0.09), yoke(x, y, z), 0.1);
-    shirt = smin(shirt, smin(arms[0].sleeve(x, y, z), arms[1].sleeve(x, y, z), 0.01), 0.05) - 0.004; shirt = smin(smax(shirt, HEM(b) - y, 0.018), collar(x, y, z), 0.02);
+    shirt = smin(shirt, smin(arms[0].sleeve(x, y, z), arms[1].sleeve(x, y, z), 0.01), 0.05) - 0.004; shirt = smin(shirt, collar(x, y, z), 0.02);
     const pants = smin(pelvis(x, y, z), smin(legs[0].leg(x, y, z), legs[1].leg(x, y, z), 0.03), 0.06);
-    let head = smin(skull(x, y, z), jaw(x, y, z), 0.05); head = smin(head, nose(x, y, z), 0.022); head = smin(head, min(ears[0](x, y, z), ears[1](x, y, z)), 0.02); head = smin(head, neck(x, y, z), 0.05);
-    let v = smin(shirt, pants, 0.012); v = smin(v, head, 0.012); v = smin(v, arms[0].skin(x, y, z), 0.01); v = smin(v, arms[1].skin(x, y, z), 0.01); return smin(v, min(legs[0].shoe(x, y, z), legs[1].shoe(x, y, z)), 0.01);
+    let v = smin(shirt, pants, 0.09); v = smin(v, neck(x, y, z), 0.012); v = smin(v, arms[0].skin(x, y, z), 0.01); v = smin(v, arms[1].skin(x, y, z), 0.01); return smin(v, min(legs[0].shoe(x, y, z), legs[1].shoe(x, y, z)), 0.01);
   };
 }
 /** Which bones move this point, and how far down the arm it lies (0 = not an arm). */
@@ -84,42 +84,24 @@ function bind(b: Build, x: number, y: number, z: number) {
   return { bone: top.map((p) => p[1]), weight: top.map((p) => p[0] / sum), arm };
 }
 
-/** Hair, in head space: a scalp cap with combed grooves, plus whatever the style adds. */
-function hair(style: number): F {
-  const R = HEAD_R, cap = ell(0, 0.012, -0.012, R * 1.085, R * 1.075, R * 1.075), inner = ell(0, 0, 0, R * 0.94, R * 0.92, R * 0.92);
-  /** Above/behind this line there is hair. n points to the hairy side. */
-  const cut = (pitch: number, off: number) => (x: number, y: number, z: number) => -(y * cos(pitch) - z * sin(pitch) - off - 0.05 * (abs(x) / R) ** 2 * -1);
-  const comb = (x: number, y: number, z: number, n: number, a: number, cx = 0.05) => { const t = atan2(x - cx, z + 0.06); return a * (1 - abs(sin(t * n * 0.5))) * smooth(0.02, 0.12, hypot(x - cx, z + 0.05)) * (1 - 0.0 * y); };
-  const shell = (c: F, line: F, k = 0.02): F => (x, y, z) => smax(smax(c(x, y, z), line(x, y, z), k), -inner(x, y, z), 0.01);
-  const lock = (a: V, m: V, e: V, r0: number, r1: number): F => { const p = limb(a, m, r0, (r0 + r1) * 0.55), q = limb(m, e, (r0 + r1) * 0.55, r1); return (x, y, z) => smin(p(x, y, z), q(x, y, z), 0.02); };
-  const uni = (k: number, ...fs: F[]): F => (x, y, z) => { let v = fs[0](x, y, z); for (let i = 1; i < fs.length; i++) v = smin(v, fs[i](x, y, z), k); return v; };
-  if (style === 0) { // side parting, swept fringe
-    const base = shell((x, y, z) => cap(x, y, z) + comb(x, y, z, 11, 0.016, 0.1), cut(0.72, -0.02)), fr = [0, 1, 2, 3].map((i) => lock([0.1, 0.27, 0.12], [0.06 - i * 0.055, 0.235 - i * 0.012, 0.225 - i * 0.012], [0.02 - i * 0.078, 0.16 - i * 0.014, 0.262 - i * 0.03], 0.05, 0.022));
-    return uni(0.03, base, uni(0.012, ...fr), lock([0.13, 0.26, 0.1], [0.19, 0.2, 0.17], [0.235, 0.11, 0.165], 0.04, 0.02));
-  }
-  if (style === 1) { // tidy hair pulled into a bun
-    const base = shell((x, y, z) => cap(x, y, z) + 0.012 * (1 - abs(sin(atan2(x, y - 0.34) * 9))), cut(0.75, 0.0)); const bun: F = (x, y, z) => { const a = atan2(z + 0.075, x); return hypot(x, (y - 0.355) * 1.12, z + 0.075) - 0.112 + 0.012 * (1 - abs(sin(a * 2 + (y - 0.35) * 26))); };
-    const tie: F = (x, y, z) => { const r = hypot(x, z + 0.06) - 0.075; return hypot(r, y - 0.278) - 0.022; }; return uni(0.02, base, bun, tie, lock([0.2, 0.17, 0.13], [0.255, 0.05, 0.13], [0.262, -0.06, 0.1], 0.024, 0.01), lock([-0.2, 0.17, 0.13], [-0.255, 0.05, 0.13], [-0.262, -0.06, 0.1], 0.024, 0.01));
-  }
-  if (style === 2) { // big quiff
-    const base = shell((x, y, z) => cap(x, y, z) + comb(x, y, z, 12, 0.012, 0), cut(0.62, 0.02)), q = [-2, -1, 0, 1, 2].map((i) => lock([i * 0.055, 0.22, 0.13], [i * 0.062, 0.325 - abs(i) * 0.012, 0.2], [i * 0.058 + 0.02, 0.375 - abs(i) * 0.018, 0.09], 0.066, 0.04)); return uni(0.035, base, uni(0.014, ...q));
-  }
-  if (style === 3) { // messy spikes
-    const base = shell((x, y, z) => cap(x, y, z) + comb(x, y, z, 9, 0.014, 0), cut(0.72, -0.01)), sp: F[] = []; for (let i = 0; i < 15; i++) { const a = i * 2.4, r = 0.055 + 0.175 * sqrt(i / 15), y = sqrt(max(0, 0.088 - r * r)); const p: V = [cos(a) * r, y - 0.02, sin(a) * r - 0.05], k = 1.32 + (i % 3) * 0.07; sp.push(limb(p, [p[0] * k + 0.02, p[1] * k + 0.02, p[2] * k + 0.03], 0.055, 0.008)); } const fr = [-1.6, -0.6, 0.4, 1.4].map((i) => limb([i * 0.075, 0.22, 0.17], [i * 0.09 + 0.02, 0.14 + 0.02 * abs(i), 0.262 - 0.015 * i * i], 0.045, 0.01)); return uni(0.022, base, ...sp, ...fr);
-  }
-  if (style === 4) { // bob with a straight fringe
-    const c = ell(0, 0.0, -0.018, R * 1.13, R * 1.1, R * 1.12), base = shell((x, y, z) => c(x, y, z) + comb(x, y, z, 14, 0.012, 0), cut(0.95, -0.02)), back: F = (x, y, z) => { const r = hypot(x * 0.98, z + 0.02) - (0.292 + 0.03 * smooth(0, -0.2, y)); const wall = abs(r) - 0.034 + 0.01 * (1 - abs(sin(atan2(x, z + 0.02) * 9))); return smax(smax(wall, abs(y + 0.075) - 0.165, 0.045), z - 0.085 - 0.05 * smooth(0.02, 0.1, y), 0.03); };
-    const fr: F = (x, y, z) => { const r = hypot(x, z) - 0.285; return smax(smax(abs(r) - 0.026 + 0.009 * (1 - abs(sin(atan2(x, z) * 10))), abs(y - 0.185) - 0.06, 0.02), 0.13 - z, 0.03); }; return uni(0.03, base, back, fr);
-  }
-  // 5: nearly bald grandpa: tufts at the sides and one proud strand
-  const tuft = (s: number) => uni(0.02, ...[0, 1, 2, 3, 4].map((i) => ell(s * (0.268 - i * i * 0.006), 0.05 - i * 0.012, 0.03 - i * 0.055, 0.045, 0.062 + 0.008 * i, 0.05)), ell(s * 0.13, -0.02, -0.235, 0.13, 0.085, 0.05), ell(s * 0.2, 0.0, -0.17, 0.07, 0.085, 0.07), ell(0, -0.03, -0.262, 0.1, 0.075, 0.04)); return uni(0.012, tuft(1), tuft(-1), lock([0, 0.265, 0.0], [0.03, 0.34, 0.02], [0.09, 0.335, 0.05], 0.012, 0.006), lock([-0.02, 0.262, -0.03], [-0.02, 0.33, -0.02], [0.03, 0.345, 0.0], 0.011, 0.005));
-}
-
 await MeshoptSimplifier.ready;
-const items: string[] = [], b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
+const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
 const pack = (m: Out, extra = '') => { const p = new Int16Array(m.pos.map((v) => Math.round(v * 16000))), n = new Int8Array(m.nor.map((v) => Math.round(v * 127))), i = new Uint16Array(m.idx); return `{p:'${b64(p)}',n:'${b64(n)}',i:'${b64(i)}'${extra}}`; };
-const bodies = BUILDS.map((b, i) => { const f = body(b), y1 = rest(b).head[1] + 0.31, m = mesh(f, [-0.72, -0.03, -0.42], [0.72, y1, 0.5], 0.0105, 6200, 0.0016), k = m.pos.length / 3, bone = new Uint8Array(k * 4), w = new Uint8Array(k * 4), arm = new Uint8Array(k);
+const bodies = BUILDS.map((b, i) => { const f = body(b), y1 = rest(b).head[1] + 0.05, m = mesh(f, [-0.76, -0.03, -0.42], [0.76, y1, 0.5], 0.0105, 3600, 0.0016), k = m.pos.length / 3, bone = new Uint8Array(k * 4), w = new Uint8Array(k * 4), arm = new Uint8Array(k);
   for (let v = 0; v < k; v++) { const q = bind(b, m.pos[v * 3], m.pos[v * 3 + 1], m.pos[v * 3 + 2]); q.bone.forEach((x, j) => (bone[v * 4 + j] = x)); q.weight.forEach((x, j) => (w[v * 4 + j] = Math.round(x * 255))); arm[v] = q.arm ? Math.max(1, Math.round(q.arm * 400)) : 0; }
   console.log('body', i, k, 'verts', m.idx.length / 3, 'tris'); return pack(m, `,b:'${b64(bone)}',w:'${b64(w)}',a:'${b64(arm)}'`); });
-const hairs = [0, 1, 2, 3, 4, 5].map((s) => { const m = mesh(hair(s), [-0.42, -0.36, -0.42], [0.42, 0.52, 0.42], 0.0095, 2400, 0.0022); console.log('hair', s, m.pos.length / 3, 'verts', m.idx.length / 3, 'tris'); return pack(m); }); void items;
-writeFileSync(new URL('../src/client/bodies.ts', import.meta.url), `// Made by tools/bake.ts. Do not edit by hand.\nexport interface Raw { p: string; n: string; i: string; b?: string; w?: string; a?: string }\nexport const BODY: Raw[] = [\n${bodies.join(',\n')}\n];\nexport const HAIR_MESH: Raw[] = [\n${hairs.join(',\n')}\n];\n`);
+const H = heads({ smin, ell, limb }), order = Object.keys(H), lo: V = [-0.56, -0.44, -0.46], hi: V = [0.56, 0.68, 0.64];
+const piece = (id: string, [f, c, n]: Piece, a: V, b: V, err: number) => {
+  // look where the shape is first, then use a grid as fine as its size asks for
+  const l: V = [9, 9, 9], u: V = [-9, -9, -9], s = 0.025;
+  for (let x = a[0]; x <= b[0]; x += s) for (let y = a[1]; y <= b[1]; y += s) for (let z = a[2]; z <= b[2]; z += s) if (f(x, y, z) < s) [x, y, z].forEach((q, i) => { l[i] = min(l[i], q - s); u[i] = max(u[i], q + s); });
+  const size = max(u[0] - l[0], u[1] - l[1], u[2] - l[2]), h = clamp(size / 70, 0.0035, 0.0095), m = mesh(f, l, u, h, n, id === 'durian' ? 0.0042 : min(err, h * 0.4)); return { m, s: pack(m, `,c:'${c}'`), n: m.idx.length / 3 }; };
+const cast = order.map((id) => {
+  const h = H[id], ps = h.parts.map((q) => piece(id, q, lo, hi, 0.0022)), ts = (h.tail ?? []).map((q) => piece(id, q, [-0.2, -0.32, -0.62], [0.2, 0.46, 0.16], 0.002));
+  console.log(id.padEnd(10), ps.map((q) => q.n).join(' '), ' tail', ts.map((q) => q.n).join(' '));
+  return `{id:'${id}',head:[${ps.map((q) => q.s).join(',')}],tail:[${ts.map((q) => q.s).join(',')}]}`;
+});
+/** Where the face sits: the skin depth in front of each eye, brow, cheek and mouth. */
+const depth = (id: string, x: number, y: number) => { const f = H[id].skull; let z = 0.7; for (let i = 0; i < 400 && z > -0.3; i++) { const d = f(x, y, z); if (d < 0.0005) break; z -= max(0.0008, d * 0.6); } return +z.toFixed(4); };
+const faces = order.map((id) => { const q = SPECIES[id]; return `${id}:{e:${depth(id, q.eye[0], q.eye[1])},b:${depth(id, q.eye[0], q.eye[1] + q.r * (q.brow ?? 1.6))},c:${depth(id, q.cheek[0], q.cheek[1])},m:${depth(id, 0, q.mouth[0])}}`; });
+writeFileSync(new URL('../src/client/bodies.ts', import.meta.url), `// Made by tools/bake.ts. Do not edit by hand.\nexport interface Raw { p: string; n: string; i: string; b?: string; w?: string; a?: string; c?: string }\nexport const BODY: Raw[] = [\n${bodies.join(',\n')}\n];\nexport const CAST: { id: string; head: Raw[]; tail: Raw[] }[] = [\n${cast.join(',\n')}\n];\n/** Skin depth at the eyes, brows, cheeks and mouth. */\nexport const FACE: Record<string, { e: number; b: number; c: number; m: number }> = {${faces.join(',')}};\n`);

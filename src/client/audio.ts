@@ -59,7 +59,8 @@ export const sfx = {
   push(x: number, z: number, landed: boolean) { const o = at(x, z); hit(o, 'swing', 0.8, { when: 0.06, rate: 0.8 }); if (landed) { hit(o, 'slap', 1, { when: 0.16 }); hit(o, 'gasp', 0.7, { when: 0.2, rate: 1.25, vary: 0.15 }); hit(o, 'thud', 1, { when: 0.46 }); } },
   thud(x: number, z: number, when = 0) { hit(at(x, z), 'thud', 1, { when, vary: 0.12 }); },
   /** Tins and jars hitting the tiles. */
-  clack(x: number, z: number) { hit(at(x, z), 'clack', 0.3, { vary: 0.2 }); },
+  clack(x: number, z: number, hard = 0.6) { hit(at(x, z), 'clack', 0.1 + 0.3 * hard, { vary: 0.25 }); },
+  crash(x: number, z: number) { const o = at(x, z, 26); hit(o, 'thud', 1.1); hit(o, 'crash', 0.55, { when: 0.05, vary: 0.12 }); for (let i = 0; i < 6; i++) hit(o, 'tin', 0.4, { when: 0.12 + Math.random() * 0.7, vary: 0.25 }); },
   slip(x: number, z: number) { const o = at(x, z); hit(o, 'slide', 0.85, { rate: 1.3 }); hit(o, 'boing', 0.6, { when: 0.25 }); hit(o, 'thud', 1.1, { when: 0.42 }); },
   pick(x: number, z: number) { const o = at(x, z, 14); hit(o, 'pop', 0.8); hit(o, 'pop', 0.5, { when: 0.09, rate: 1.4 }); },
   sip(x: number, z: number) { const o = at(x, z, 14); const d = hit(o, 'gulp', 1, { rate: 1.15 }); hit(o, 'burp', 0.7, { when: d + 0.1, rate: 1.1, vary: 0.12 }); },

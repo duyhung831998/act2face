@@ -7,16 +7,17 @@ export const EVENTS: Record<number, { name: string; call: string; actor: string;
   1: { name: 'Tất cả nhảy!', call: 'Tất cả nhảy!', actor: 'Bấm đúng phím hiện ra để nhảy theo', seconds: 6.4 },
   2: { name: 'Đứng hình', call: 'Đứng hình!', actor: 'Buông hết phím ra, đừng nhúc nhích!', seconds: 4 },
   3: { name: 'Xếp hàng ngay', call: 'Mời quý khách xếp hàng!', actor: 'Ra chỗ quầy thu ngân, đứng vào hàng', seconds: 13 },
-  4: { name: 'Giảm giá sốc', call: 'Giảm giá sốc!', actor: 'Chạy theo đám đông, hoặc tranh thủ chỗ vắng', seconds: 12 },
-  5: { name: 'Mất điện', call: 'Ơ, mất điện rồi!', actor: 'Tối rồi, chạy đi! Nhớ đứng yên trước khi có điện', seconds: 9 },
-  6: { name: 'Người nổi tiếng', call: 'Có người nổi tiếng kìa!', actor: 'Bu lại chụp ảnh như mọi người', seconds: 11 },
+  4: { name: 'Giảm giá sốc', call: 'Giảm giá sốc!', actor: 'Đi bộ theo đám đông, hoặc tranh thủ chỗ vắng', seconds: 18 },
+  5: { name: 'Mất điện', call: 'Ơ, mất điện rồi!', actor: 'Tối rồi, tranh thủ đi! Nhớ đứng yên trước khi có điện', seconds: 9 },
+  6: { name: 'Người nổi tiếng', call: 'Có người nổi tiếng kìa!', actor: 'Bu lại chụp ảnh như mọi người', seconds: 17 },
 };
 export const EV_WARN = 3;
 export const MSG_INPUT = 1, MSG_SNAP = 2;
 /** What E would do right now (snapshot.target), for actors. Guards get the id of the shopper in front of them. */
 export const PROMPT = { STATION: 200, DROP: 210, DOOR: 211, PARTNER: 212, DESK: 213, DRESS: 214 } as const;
 
-export interface Look { skin: number; shirt: number; pants: number; hair: number; hairColor: number; extra: number; size: number; pattern: number; skirt: boolean; basket: boolean }
+/** kind: which of CAST_IDS this is. */
+export interface Look { kind: number; shirt: number; extra: number; pattern: number; skirt: boolean; gait: number }
 export interface EntInfo { id: number; look: Look; guard: boolean }
 export interface PlayerInfo { pid: number; name: string; score: number; ent: number; guard: boolean; caught: boolean; escaped: boolean; late: boolean; bot: boolean; host: boolean; online: boolean }
 /** to: which of DROPS it must reach (-1: not your business, guard). */
@@ -34,7 +35,7 @@ export type ServerMsg =
   | { t: 'mission'; text: string; done: boolean }
   | { t: 'pick'; options: number[]; chosen: number }
   | { t: 'event'; id: number; at: number; x: number; z: number }
-  | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress' | 'pick' | 'sip' | 'hic' | 'box' | 'unbox' | 'drop' | 'lamp' | 'slip'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
+  | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress' | 'pick' | 'sip' | 'hic' | 'box' | 'unbox' | 'drop' | 'lamp' | 'slip' | 'crash' | 'bump'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
   | { t: 'result'; winner: 'actors' | 'guard'; reason: string; awards: Award[] }
   | { t: 'error'; text: string };
 export type ClientMsg =

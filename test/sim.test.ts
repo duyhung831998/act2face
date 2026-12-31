@@ -207,7 +207,7 @@ test('every loudspeaker event runs its course and hands the shop back', () => {
   for (const id of [EV.DANCE, EV.FREEZE, EV.QUEUE, EV.SALE, EV.DARK, EV.STAR]) {
     const { sim, msgs, actors } = started(5, id + 20); clear(sim, sim.ents.filter((e) => !e.pid)); for (const e of sim.ents) if (!e.pid) e.brain.stop(10);
     sim.beginEvent(id); assert.ok(msgs.some((x) => x.pid === actors[0].pid && x.m.t === 'event' && x.m.id === id));
-    run(sim, 30 * 17); assert.equal(sim.event.id, 0, `event ${id} ended`);
+    run(sim, 30 * 23); assert.equal(sim.event.id, 0, `event ${id} ended`);
     assert.ok(!sim.ents.some((e) => e.mode === MODE.STATUE || e.star || e.prompt));
   }
 });
@@ -216,21 +216,22 @@ test('at every event each and every computer shopper joins in', () => {
   for (const seed of [3, 14, 25, 36, 47, 58, 69]) for (const id of [EV.DANCE, EV.FREEZE, EV.QUEUE, EV.SALE, EV.DARK, EV.STAR]) {
     const { sim } = started(5, seed * 10 + id); run(sim, 30 * 12); // let them scatter, pick things up and hide in cartons
     sim.players.forEach((p) => { if (p.ent) p.ent.goneT = 0; }); sim.nextEvent = 1e9; const npcs = sim.ents.filter((e) => !e.pid), say = (e: E) => `event ${id} seed ${seed}: shopper ${e.id} mode ${e.mode} at ${e.x.toFixed(1)},${e.z.toFixed(1)}`;
-    sim.beginEvent(id); const total = { [EV.DANCE]: 6.4, [EV.FREEZE]: 4, [EV.QUEUE]: 13, [EV.SALE]: 12, [EV.DARK]: 9, [EV.STAR]: 11 }[id]!, danced = new Map(npcs.map((e) => [e, new Set<number>()]));
+    sim.beginEvent(id); const total = { [EV.DANCE]: 6.4, [EV.FREEZE]: 4, [EV.QUEUE]: 13, [EV.SALE]: 18, [EV.DARK]: 9, [EV.STAR]: 17 }[id]!, danced = new Map(npcs.map((e) => [e, new Set<number>()])), fell = new Set<E>(); // flat on the floor when the music starts is an excuse anybody can see
     run(sim, 91); assert.equal(sim.event.warn, false);
     while (sim.event.id === id && sim.event.t > 0.2) {
-      sim.tick(); const el = total - sim.event.t, star = sim.event.star;
+      sim.tick(); for (const e of npcs) assert.ok(e.mode === MODE.FALL || Math.hypot(e.vx, e.vz) < 2.4, say(e) + ' is running'); const el = total - sim.event.t, star = sim.event.star;
       for (const e of npcs) {
+        if (e.mode === MODE.FALL) fell.add(e);
         assert.notEqual(e.mode, MODE.FLUB, say(e)); assert.notEqual(e.mode, MODE.BOX, say(e));
         if (id === EV.DANCE && e.mode >= MODE.STEP1 && e.mode < MODE.STEP1 + 4) danced.get(e)!.add(sim.event.step);
         if (id === EV.FREEZE && el > 0.5) assert.ok(e.mode === MODE.STATUE && Math.hypot(e.vx, e.vz) < 0.2, say(e));
         if (id === EV.DARK && el > 0.6) assert.ok(Math.hypot(e.vx, e.vz) < 0.4, say(e));
         if (id === EV.QUEUE && el > 11) assert.ok(QUEUE.some((q) => Math.hypot(q.x - e.x, q.z - e.z) < 0.9), say(e));
-        if (id === EV.SALE && el > 10) assert.ok(Math.hypot(sim.event.x - e.x, sim.event.z - e.z) < 6.5, say(e));
-        if (id === EV.STAR && el > 9.5 && e !== star) assert.ok(e.mode === MODE.PHOTO && Math.hypot(star!.x - e.x, star!.z - e.z) < 6.5, say(e) + ` star ${star!.x.toFixed(1)},${star!.z.toFixed(1)}`);
+        if (id === EV.SALE && el > 16) assert.ok(Math.hypot(sim.event.x - e.x, sim.event.z - e.z) < 6.5, say(e));
+        if (id === EV.STAR && el > 15.5 && e !== star) assert.ok(e.mode === MODE.PHOTO && Math.hypot(star!.x - e.x, star!.z - e.z) < 6.5, say(e) + ` star ${star!.x.toFixed(1)},${star!.z.toFixed(1)}`);
       }
     }
-    if (id === EV.DANCE) for (const [e, s] of danced) assert.equal(s.size, 4, say(e) + ` danced ${[...s]}`);
+    if (id === EV.DANCE) for (const [e, s] of danced) assert.ok(s.size === 4 || (fell.has(e) && s.size === 3), say(e) + ` danced ${[...s]}`);
   }
 });
 
@@ -403,4 +404,23 @@ test('everybody wears one of five colours, and players share theirs with shopper
   const { sim: s } = started(5, 5) as any;
   const by = new Map<number, number>(); for (const e of (s as any).ents) if (!e.guard) by.set(e.look.shirt, (by.get(e.look.shirt) ?? 0) + 1);
   assert.ok(by.size <= 5 && [...by.keys()].every((k) => k >= 0 && k < 5)); for (const n of by.values()) assert.ok(n >= 3, `only ${n} in one colour`);
+});
+
+test('running into somebody knocks both down, walking does not, and the guard keeps his feet', () => {
+  const { sim, actors: [a, b], guard, msgs } = started(3), go = (p: P, btn: number, n = 22) => { let down = [false, false, false]; for (let i = 0; i < n; i++) { play(sim, 1, [[p, { mz: 127, btn }]]); down = [a, b, guard].map((q, k) => down[k] || q.ent!.mode === MODE.FALL); } return down; };
+  const set = (p: P, q: P) => { clear(sim); for (const w of [a, b, guard]) { put(w.ent!, -20, 10); w.ent!.steady = 0; } put(p.ent!, -10.8, 6.9); put(q.ent!, -10.8, 9.2, 3); };
+  set(a, b); assert.deepEqual(go(a, 0, 45), [false, false, false]);
+  set(a, b); msgs.length = 0; assert.deepEqual(go(a, BTN_RUN), [true, true, false]); assert.ok(kinds(msgs, a.pid).includes('bump'));
+  set(guard, a); assert.deepEqual(go(guard, BTN_RUN), [true, false, false]);
+  set(a, guard); assert.deepEqual(go(a, BTN_RUN), [true, false, false]);
+});
+test('running flat into a shelf brings goods and runner down, walking up to it does not', () => {
+  const { sim, actors: [a], guard, msgs } = started(3), s = BOXES.find((b) => b.kind === 'shelf')!, x = (s.x0 + s.x1) / 2; clear(sim);
+  const go = (p: P, btn: number) => { let fell = false; put(p.ent!, x, s.z1 + 3); p.ent!.steady = 0; msgs.length = 0; for (let i = 0; i < 40; i++) { play(sim, 1, [[p, { mz: -127, btn }]]); fell ||= p.ent!.mode === MODE.FALL; assert.ok(p.ent!.z > s.z1 + 0.2, 'never into the shelf'); } return [fell, kinds(msgs, a.pid).filter((k) => k === 'crash').length > 0]; };
+  assert.deepEqual(go(a, 0), [false, false]); assert.deepEqual(go(a, BTN_RUN), [true, true]);
+  put(a.ent!, -20, 10); assert.deepEqual(go(guard, BTN_RUN), [false, true]);
+});
+test('nobody stands inside anybody else, however crowded it gets', () => {
+  const { sim } = started(7, 4); let worst = 9; for (let k = 0; k < 30 * 60; k++) { sim.tick(); if (k % 5) continue; const E = sim.ents.filter((e) => e.mode !== MODE.FALL && !e.goneT); for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) worst = Math.min(worst, Math.hypot(E[i].x - E[j].x, E[i].z - E[j].z)); }
+  assert.ok(worst > 0.3, `closest pair ${worst}`);
 });

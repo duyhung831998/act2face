@@ -7,7 +7,7 @@ const [role, names, w = '1100', h = '620'] = process.argv.slice(2);
 const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const p = await b.newPage({ viewport: { width: +w, height: +h } });
 p.on('pageerror', (e) => console.log('PAGEERR', e.message)); p.on('console', (m) => m.type() === 'error' && console.log('ERR', m.text().slice(0, 400)));
-await p.goto(pathToFileURL(''+(process.env.DIST||'dist-solo')+'/index.html').href + '?manual'); await p.waitForSelector('#sa');
+await p.goto(pathToFileURL(''+(process.env.DIST||'dist-solo')+'/index.html').href + '?manual&menu=home'); await p.waitForSelector('#sa');
 await p.click(role === 'guard' ? '#sg' : '#sa');
 // step both the rules and the picture by hand, so seconds of play cost milliseconds
 const run = (sec, draw = true) => p.evaluate(([sec, draw]) => { const g = window.__game; let t = (window.__t ??= performance.now()); const n = Math.round(sec * 60); for (let i = 0; i < n; i++) { t += 1000 / 60; g.frame(t, draw && i === n - 1); } window.__t = t; }, [sec, draw]);

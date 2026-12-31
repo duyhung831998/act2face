@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@fontsource/baloo-2": "^5.3.1",
+    "@fontsource/sigmar-one": "^6.0.2",
     "three": "^0.188.0"
   },
   "devDependencies": {
