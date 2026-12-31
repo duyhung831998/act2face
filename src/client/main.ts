@@ -13,7 +13,8 @@ import { Predictor, Timeline } from './motionview.ts';
 import { online, solo, type Link } from './net.ts';
 import { announce, chatter, listen, play, setVolume, sfx, unlock, volume } from './audio.ts';
 import { ACT, ZIP, BTN_RUN, BTN_WORK, isWork, MODE, type Input } from '../shared/motion.ts';
-import { ASKS, encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
+import { LETTERS, QUIZ } from '../shared/quiz.ts';
+import { encodeInputs, EV, EVENTS, isLive, PHASE, PROMPT, type EntInfo, type RoomInfo, type ServerMsg, type Snap } from '../shared/protocol.ts';
 import { RIM, RIM_AT, type Rims } from './outline.ts';
 import { icon, ITEMS, Things } from './items.ts';
 import { crateAt, CRATES, FITTING, BOXES, CHICKEN_DROP, DOORS, EXIT, free, HALF_D, HALF_W, inPit, inWet, lineClear, DROPS, SALES, ST, STATIONS, tally, zoneAt } from '../shared/map.ts';
@@ -79,6 +80,8 @@ const handlers = {
     } else if (m.t === 'world') { world.chicken = m.chicken; world.mannequin = m.mannequin; things.sync(m.things, m.peels, performance.now() / 1000); }
     else if (m.t === 'mission') { if (m.done && !secret?.done) { sfx.mission(); banner('Xong nhiệm vụ bí mật, thêm 2 điểm!', 'good'); } secret = m; ui(); }
     else if (m.t === 'pick') { choice = m; ui(); }
+    else if (m.t === 'quiz') { quiz = { who: m.who, q: m.q, a: m.a, at: performance.now() / 1000, mine: 0, pick: 0, right: 0, until: 0 }; if (m.who === selfId) sfx.prompt(); }
+    else if (m.t === 'quizend') { if (quiz?.who === m.who) Object.assign(quiz, { pick: m.pick, right: m.right, until: performance.now() / 1000 + 4 }); }
     else if (m.t === 'event') { sale = m.id === EV.SALE ? { x: SALES[m.at].x, z: SALES[m.at].z } : null; starAt = m; evTotal = EVENTS[m.id].seconds; announce(m.id === EV.SALE ? `${EVENTS[m.id].call} ở ${SALES[m.at].name}` : EVENTS[m.id].call); }
     else if (m.t === 'result') { result = m; ui(); }
     else if (m.t === 'error') { $('status').textContent = m.text; setTimeout(() => ($('status').textContent = ''), 3500); if (!state) { link?.close(); link = null; q.delete('room'); history.replaceState(null, '', location.pathname); menu(); } }
@@ -114,7 +117,7 @@ function fx(m: Fx) {
     case 'alarm': sfx.alarm(); banner(`${STATIONS[m.n!].area}: ${STATIONS[m.n!].alarm}`, 'bad'); pins.push({ x, z, text: STATIONS[m.n!].area, until: now + 16 }); break;
     case 'caught': sfx.caught(); banner(`${m.text} đã bị tóm!`, g ? 'good' : 'bad'); keep(m, `${m.text} bị tóm`, false); break;
     case 'scold': sfx.scold(x, z); banner(g ? 'Bắt nhầm khách rồi!' : 'Bảo vệ bắt nhầm khách!', g ? 'bad' : 'good'); keep(m, 'Bắt oan khách vô tội', true); break;
-    case 'ask': sfx.ask(x, z); if (g) banner(`Khách phải ${ASKS[m.n!].name.toLowerCase()}. Nhìn kỹ nhé!`); break;
+    case 'ask': sfx.ask(x, z); break;
     case 'reply': sfx.reply(x, z, !!m.n, 220 + ((m.b ?? 0) * 37) % 160); break;
     case 'pass': sfx.pass(x, z); if (m.b === selfId) banner('Bạn đang ôm con gà!'); break;
     case 'pick': sfx.pick(x, z); if (m.b === selfId) banner(`${ITEMS[m.n!].name}: ${ITEMS[m.n!].tip}`); break;
@@ -125,7 +128,7 @@ function fx(m: Fx) {
     case 'lamp': sfx.lamp(x, z); if (g) banner('Đèn soi đang bật: tìm bàn tay phát sáng!'); else banner('Bảo vệ bật đèn soi, ai vừa phá đồ thì tránh xa!', 'bad'); break;
     case 'slip': slipped.set(m.b!, now); things.slip(m.n!, x, z); sfx.slip(x, z); if (m.b === selfId) banner('Giẫm phải vỏ chuối!', 'bad'); break;
     case 'crash': { // into the shelves at a run
-      const far = Math.hypot(x - focus.x, z - focus.z); wares.knock(x, z, m.n ?? 1); dust.smack(x, 0.9, z, 1); sfx.crash(x, z); if (far < 6) dust.shake = Math.max(dust.shake, (1 - far / 6) * 0.9); if (m.b === selfId && !g) banner('Chạy húc vào kệ rồi!', 'bad'); break; }
+      const far = Math.hypot(x - focus.x, z - focus.z); wares.knock(x, z, m.n ?? 1); dust.smack(x, 0.9, z, 1); sfx.crash(x, z); if (far < 6) dust.shake = Math.max(dust.shake, (1 - far / 6) * 0.9); break; }
     case 'bump': { const far = Math.hypot(x - focus.x, z - focus.z); dust.smack(x, 0.8, z, 1); sfx.push(x, z, true); if (far < 5) dust.shake = Math.max(dust.shake, (1 - far / 5) * 0.7); break; }
     case 'door': world.door(x, z, now); sfx.door(x, z); break;
     case 'dress': world.dress(now); sfx.curtain(x, z); break;
@@ -232,11 +235,11 @@ const k = (s: string) => `<kbd>${s}</kbd>`;
 function show(what: string) {
   overlay = what; const o = $('over'); o.hidden = !what; if (!what) return;
   document.exitPointerLock?.();
-  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá, viền xanh là đồ nhặt, cửa kho, phòng thử và bàn camera. Chạy thì phải nhìn đường: đâm vào người là cả hai cùng ngã, húc vào kệ là ngã và hàng đổ đầy sàn. Riêng bảo vệ chỉ khựng lại.</p><div class="cols">
-    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Khách không bao giờ chạy, hay dừng lại ngắm đồ, nên ai chạy là lộ ngay.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thăm thì bấm đúng ba phím theo thứ tự, trong hơn 3 giây. ${ASKS.slice(1).map((a) => `${a.name} ${a.keys.join('-')}`).join(', ')}. Mấy chuỗi này không bao giờ đổi, thuộc rồi thì bấm nhanh hơn.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
-    <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')}, rồi chọn bắt khách làm gì. Ai làm sai thì đáng nghi. Hỏi xong phải đợi 15 giây mới hỏi tiếp được.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
+  if (what === 'how') o.innerHTML = `<div class="card wide"><h2>Cách chơi</h2><p class="tight">Lại gần thứ gì mà nó sáng viền là dùng được: viền vàng là chỗ phá, viền xanh là đồ nhặt, cửa kho, phòng thử và bàn camera. Chỉ bảo vệ chạy được. Bảo vệ đang chạy mà đâm vào ai thì người đó ngã, húc vào kệ thì hàng đổ đầy sàn.</p><div class="cols">
+    <section><h3 class="t">Kẻ phá hoại</h3><ol><li>Đi đứng y như khách thường. Không ai chạy được ngoài bảo vệ, nên phá xong phải lẫn vào đám đông cho khéo.</li><li>Tới chỗ có số đỏ, giữ ${k('E')} để phá. Đủ số việc thì cửa ra mở.</li><li>Bảo vệ hỏi thì chọn đáp án A, B, C, D bằng phím ${k('1')} đến ${k('4')} trong 12 giây. Chỉ được chọn một lần. Sai hoặc hết giờ thì nhân vật lúng túng.</li><li>Loa thông báo gì, cả siêu thị làm theo. Bạn cũng phải làm theo.</li><li>Đi bộ ra cửa. Chỉ cần một người thoát là thắng.</li></ol></section>
+    <section><h3 class="b">Bảo vệ</h3><ol><li>Khách do máy điều khiển cũng ngớ ngẩn, nên đừng vội.</li><li>Lại gần và bấm ${k('E')}, rồi chọn loại câu hỏi. Bạn sẽ thấy khách chọn đáp án nào. Khách máy cũng có lúc trả lời sai. Có câu trả lời rồi phải đợi 15 giây mới hỏi tiếp được.</li><li>Chắc chắn rồi thì ${k('Chuột trái')} để thổi còi. Bắt oan mất một còi, hết còi là thua.</li><li>Có chuông báo thì chạy tới, thủ phạm còn quanh đó.</li><li>Bàn bảo vệ xem được camera, nhưng lúc đó bạn đứng yên.</li></ol></section></div>
     <h3>Đồ nhặt được</h3><p class="tight">Bấm ${k('R')} để nhặt, bấm lần nữa để dùng, mỗi lần giữ một món. Dùng xong phải đợi 30 giây mới nhặt được món mới. Bục vàng là đồ cho kẻ phá hoại, bục xanh là đồ cho bảo vệ. ${Object.values(ITEMS).map((i) => `<b>${i.name}</b>: ${i.tip}`).join('. ')}. Khách máy cũng dùng đồ, và ai tay dính màu mà xô người khác thì người đó cũng dính.</p>
-    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo, mỗi vòng một lần. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
+    <h3>Mỗi khu một kiểu</h3><p class="tight">Hải sản sàn ướt, bảo vệ chạy là ngã. Nhà bóng đi chậm nhưng che nửa người. Phòng thử giúp đổi quần áo, mỗi vòng một lần. Tường TV khu điện tử chiếu chỗ bảo vệ đứng. Kẻ phá hoại đi tắt được qua cửa kho. Ma-nơ-canh phải hai người khiêng, mỗi vòng tới một điểm khác nhau mà bảo vệ không biết. Đưa tới nơi thì mỗi người được 3 điểm và tính là 2 việc.</p>
     <div class="row gap"><button class="main" id="ok">Hiểu rồi</button></div></div>`;
   else if (what === 'name') {
     o.innerHTML = `<form class="card" id="nameForm"><h2>Đổi tên</h2><label>Tên của bạn<input id="newName" maxlength="16" value="${esc(mine()?.name ?? myName)}" autocomplete="off"></label><div class="row"><button class="main">Lưu</button><button type="button" id="ok">Thôi</button></div></form>`;
@@ -257,7 +260,7 @@ function leave() { show(''); link?.close(); link = null; snap = null; ents.clear
 $('gear').onclick = () => show('set');
 
 const KEYS = {
-  move: `<span>${k('WASD')}đi</span><span>${k('Shift')}chạy</span>`,
+  move: `<span>${k('WASD')}đi</span>`, run: `<span>${k('Shift')}chạy</span>`,
   act: `<span>${k('1')}ngắm</span><span>${k('2')}gãi đầu</span><span>${k('3')}điện thoại</span><span>${k('4')}đơ</span>`,
 };
 /** Name plates stand under the people they belong to. */
@@ -277,7 +280,7 @@ function ui() {
   $('team').hidden = !$('team').innerHTML;
   $('secret').hidden = !secret || !playing || !!p?.guard; if (secret) $('secret').innerHTML = `<b>${secret.done ? 'Xong! +2' : 'Nhiệm vụ bí mật'}</b>${esc(secret.text)}`; $('secret').className = secret?.done ? 'done' : '';
   $('keys').hidden = ph === PHASE.REVEAL || ph === PHASE.FINAL;
-  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard ? KEYS.move + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span><span>${k('R')}nhặt, dùng đồ</span>`
+  $('keys').innerHTML = MAU ? KEYS.move + `<span>${k('F')}xô người trước mặt</span><span>${k('R')}tự ngã</span><span>${k('1')}${k('2')}${k('3')}${k('4')}diễn</span><span>${k('P')}đo khung hình</span>` : out && playing ? `<span>${k('Chuột trái')}đổi người để xem</span>` : p?.guard ? KEYS.move + KEYS.run + `<span>${k('Chuột trái')}thổi còi bắt</span><span>${k('E')}hỏi thăm</span><span>${k('R')}nhặt, dùng đồ</span>`
     : KEYS.move + `<span>${k('E')}phá</span><span>${k('R')}nhặt, dùng đồ</span><span>${k('Q')}chuyền gà</span><span>${k('F')}xô</span>` + KEYS.act;
   const board = [...state.players].sort((a, b) => b.score - a.score).map((x, i) => `<li><span>${ph === PHASE.FINAL ? `${i + 1}. ` : ''}${esc(x.name)}${x.host ? ' (chủ phòng)' : ''}${x.online ? '' : ' (mất mạng)'}</span><b>${x.score}</b></li>`).join('');
   if (ph === PHASE.LOBBY) {
@@ -322,8 +325,8 @@ function ui() {
 
 // ---------- controls ----------
 const down = new Set<string>();
-/** Keys typed so far in answer to the guard, shown at once rather than after the round trip. */
-let typed: number[] = [], replies: number[] = [], asking = false;
+/** The question on the table, whether put to you or by you. mine: what you chose, shown at once rather than after the round trip. */
+let quiz: { who: number; q: string; a: string[]; at: number; mine: number; pick: number; right: number; until: number } | null = null, asking = false;
 let act = 0, camYaw = Math.PI, camPitch = 0.3, drag = false, tv = 0, follow = -1, camT = 0;
 const canAct = () => link && state && $('draw').hidden && state.phase !== PHASE.LOBBY && state.phase !== PHASE.FINAL && !overlay;
 const watching = () => amGuard() && pred.body?.mode === MODE.WATCH;
@@ -335,11 +338,14 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && !e.repeat && state) return show(overlay ? '' : 'how');
   if (e.repeat || !canAct()) return;
   down.add(e.code);
-  const n = Number(/^(?:Digit|Numpad)([1-5])$/.exec(e.code)?.[1] ?? 0), g = amGuard();
-  if (n && n < 5 && snap?.key) { // a fast hand may press two keys between two ticks
-    if (!snap.asked) act = ACT.REPLY + n;
-    else if (typed.length < 3 && typed.every((t, i) => t === ASKS[snap!.asked].keys[i])) { typed.push(n); replies.push(n); sfx.beep(n === ASKS[snap.asked].keys[typed.length - 1]); }
-  } else if (n && n < 5 && asking) { if (snap?.target && snap.target < PROMPT.STATION && snap.target !== PROMPT.DESK) { act = ACT.ASK + n; asking = false; } else sfx.beep(false); }
+  let n = Number(/^(?:Digit|Numpad)([1-5])$/.exec(e.code)?.[1] ?? 0); const g = amGuard();
+  if (snap?.asked && quiz?.who === selfId) {
+    if (!n && performance.now() / 1000 - quiz.at > 0.9) n = LETTERS.indexOf(e.code.replace('Key', '')) + 1; // the letters too, once fingers are off the walking keys
+    if (n && n < 5 && !quiz.mine && !quiz.right) { quiz.mine = n; act = ACT.REPLY + n; sfx.beep(); }
+    return;
+  }
+  if (n && n < 5 && snap?.key) act = ACT.REPLY + n;
+  else if (n && n < 5 && asking) { if (snap?.target && snap.target < PROMPT.STATION && snap.target !== PROMPT.DESK) { act = ACT.ASK + n; asking = false; } else sfx.beep(false); }
   else if (n) act = n === 5 ? (isLive(state!.phase) ? 0 : ACT.DANCE) : n;
   if (e.code === 'KeyF') act = ACT.PUSH;
   if (e.code === 'KeyQ' && !g) act = ACT.PASS;
@@ -374,7 +380,7 @@ function readInput(): Input {
   const f = +held('KeyW', 'ArrowUp') - +held('KeyS', 'ArrowDown'), r = +held('KeyD', 'ArrowRight') - +held('KeyA', 'ArrowLeft');
   let mx = 0, mz = 0;
   if (f || r) { const a = camYaw + Math.atan2(-r, f); mx = Math.round(Math.sin(a) * 127); mz = Math.round(Math.cos(a) * 127); }
-  const i = { mx, mz, btn: (held('ShiftLeft', 'ShiftRight') ? BTN_RUN : 0) | (held('KeyE') && !amGuard() ? BTN_WORK : 0), act: act || (replies.length ? ACT.REPLY + replies.shift()! : 0) };
+  const i = { mx, mz, btn: (held('ShiftLeft', 'ShiftRight') ? BTN_RUN : 0) | (held('KeyE') && !amGuard() ? BTN_WORK : 0), act };
   act = 0; return i;
 }
 const mates = () => (state?.players ?? []).filter((x) => x.ent && x.pid !== me && actors.has(x.ent) && !x.guard);
@@ -442,6 +448,15 @@ function rims(self: Actor | null): Rims {
   else if (to === PROMPT.DRESS) r.use = RIM.FITTING; else if (to === PROMPT.DOOR) r.use = r.near.find((i) => i >= RIM.DOOR && i < RIM.FITTING) ?? -1;
   return r;
 }
+/** The question, big for whoever has to answer it, and at the side for the guard who asked. */
+function quizCard(s: Snap, g: boolean, live: boolean, now: number) {
+  const z = quiz; if (z && (!live || (z.right ? now > z.until : now - z.at > 13 || (!g && now - z.at > 0.6 && !s.asked)))) quiz = null;
+  const card = $('quiz'); card.hidden = !quiz; if (!quiz || !z) return;
+  card.className = g ? 'side' : ''; const said = z.pick || z.mine;
+  const note = !z.right ? (g ? 'Khách đang nghĩ…' : z.mine ? 'Đã chốt đáp án' : 'Bảo vệ hỏi bạn!') : z.pick === z.right ? (g ? 'Khách trả lời đúng' : 'Đúng rồi!') : z.pick ? (g ? 'Khách trả lời sai!' : 'Sai mất rồi!') : 'Hết giờ, không trả lời!';
+  put('quiz', `<p>${note}</p><h3>${esc(z.q)}</h3><div class="opts">${z.a.map((t, i) => `<div class="${z.right === i + 1 ? 'ok' : said === i + 1 ? (z.right ? 'no' : 'on') : ''}"><b>${LETTERS[i]}</b><span>${esc(t)}</span>${g ? '' : k(String(i + 1))}</div>`).join('')}</div><div class="bar"><i></i></div>`);
+  card.querySelector<HTMLElement>('.bar i')!.style.width = `${z.right ? 0 : g ? Math.max(0, 100 - (now - z.at) / 0.12) : s.keyT * 100}%`;
+}
 function hud(now: number) {
   const s = snap!, st = state!, p = mine(), ph = st.phase, live = isLive(ph), g = !!p?.guard, self = actors.get(selfId), t = Math.ceil(s.time);
   // once a round is under way, leave the picture alone; Tab brings the notes back
@@ -462,8 +477,8 @@ function hud(now: number) {
     if (s.pass) h += `<br>${chip(`${k('Q')} ${s.pass === 1 ? 'Dúi con gà cho người này' : 'Lấy con gà'}`)}`;
   } else if (live && self && g) {
     if (watching()) h = chip(`${k('E')} đổi camera, ${k('WASD')} rời bàn`); else if (s.target === PROMPT.DESK) h = chip(`${k('E')} Xem camera an ninh`);
-    else if (asking) h = `<div class="asks"><p>${s.target ? 'Bắt khách làm gì?' : 'Lại gần một vị khách'}</p>${ASKS.slice(1).map((a, i) => `<span>${k(String(i + 1))}${a.name}</span>`).join('')}<small>${k('E')} Thôi</small></div>`;
-    else { const cool = s.ask > 0 ? `Hỏi thăm lại sau ${s.ask} giây` : ''; if (s.target) h = chip(`${cool || `${k('E')} Hỏi thăm`} &nbsp; ${k('Chuột trái')} Bắt`); else if (cool) h = chip(cool); }
+    else if (asking) h = `<div class="asks"><p>${s.target ? 'Hỏi khách câu gì?' : 'Lại gần một vị khách'}</p>${QUIZ.slice(1).map((a, i) => `<span>${k(String(i + 1))}${a}</span>`).join('')}<small>${k('E')} Thôi</small></div>`;
+    else { const cool = quiz && !quiz.right ? 'Đang chờ khách trả lời' : s.ask > 0 ? `Hỏi thăm lại sau ${s.ask} giây` : ''; if (s.target) h = chip(`${cool || `${k('E')} Hỏi thăm`} &nbsp; ${k('Chuột trái')} Bắt`); else if (cool) h = chip(cool); }
   } else if (ph === PHASE.PREP && !g) h = chip('Bạn là người có vòng trắng dưới chân. Đi đứng như mọi vị khách khác!');
   const body = pred.body, boxed = body?.mode === MODE.BOX;
   if (live && self && body && !watching()) {
@@ -472,17 +487,16 @@ function hud(now: number) {
   }
   put('prompt', h);
   { const it = live && self ? body?.item ?? 0 : 0, zip = live && self && body ? (g ? body.zip / ZIP.COFFEE : Math.max(0, body.zip - ZIP.HIC) / (ZIP.SODA - ZIP.HIC)) : 0, hic = live && !g && !!body && body.zip > 0 && body.zip <= ZIP.HIC;
-    $('item').hidden = !it && zip <= 0 && !hic; put('item', it ? `${icon(it)}<span><b>${ITEMS[it].name}</b>${ITEMS[it].tip}</span>${k('R')}` : hic ? '<span><b>Hức!</b>Đang nấc cụt, đừng lại gần bảo vệ</span>' : '<span><b>Chạy nhanh!</b><i class="zip"></i></span>');
+    $('item').hidden = !it && zip <= 0 && !hic; put('item', it ? `${icon(it)}<span><b>${ITEMS[it].name}</b>${ITEMS[it].tip}</span>${k('R')}` : hic ? '<span><b>Hức!</b>Đang nấc cụt, đừng lại gần bảo vệ</span>' : `<span><b>${g ? 'Chạy nhanh!' : 'Đi nhanh hơn!'}</b><i class="zip"></i></span>`);
     if (zip > 0 && !it) { const z = $('item').querySelector<HTMLElement>('.zip'); if (z) z.style.width = `${zip * 130}px`; } }
   // loudspeaker
   const ev = s.ev && live ? EVENTS[s.ev] : null; $('event').hidden = !ev;
   if (ev) { put('event', `<b>${ev.name}</b><span>${s.evWarn ? 'Chuẩn bị…' : g ? 'Khách máy làm theo hết. Ai làm khác là người thật!' : ev.actor}</span><div class="bar"><i></i></div>`); ($('event').querySelector('.bar i') as HTMLElement).style.width = `${s.evWarn ? 100 : Math.min(100, (s.evT / evTotal) * 100)}%`; }
   $('event').classList.toggle('warn', s.evWarn);
   // answer, quick!
-  if (!s.asked) { typed = []; replies = []; } if (asking && (!g || !live || s.ask > 0 || watching() || pred.body?.mode === MODE.FALL)) asking = false;
-  $('qte').hidden = !s.key || g; if (s.asked && !g) { if (!lastKey) sfx.prompt(); const a = ASKS[s.asked], n = Math.max(s.step, typed.length); put('qte', `<div class="seq"><p>Bảo vệ bắt bạn ${a.name.toLowerCase()}!</p>${a.keys.map((q, i) => `<b class="${i < n ? (i < typed.length && typed[i] !== q ? 'no' : 'ok') : i === n ? 'now' : ''}">${q}</b>`).join('')}<div class="bar"><i></i></div></div>`); ($('qte').querySelector('.bar i') as HTMLElement).style.width = `${s.keyT * 100}%`; }
-  else if (s.key && !g) { if (s.key !== lastKey) sfx.prompt(); const kind = s.ev === EV.DANCE ? 'để nhảy theo' : 'để tạo dáng'; put('qte', `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="c" cx="60" cy="60" r="52" pathLength="100"/></svg><b>${s.key}</b><span>${kind}</span>`); ($('qte').querySelector('.c') as SVGElement).style.strokeDashoffset = String(100 - s.keyT * 100); }
-  lastKey = s.key;
+  if (asking && (!g || !live || s.ask > 0 || watching() || pred.body?.mode === MODE.FALL)) asking = false;
+  $('qte').hidden = !s.key || g; if (s.key && !g) { if (s.key !== lastKey) sfx.prompt(); const kind = s.ev === EV.DANCE ? 'để nhảy theo' : 'để tạo dáng'; put('qte', `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52"/><circle class="c" cx="60" cy="60" r="52" pathLength="100"/></svg><b>${s.key}</b><span>${kind}</span>`); ($('qte').querySelector('.c') as SVGElement).style.strokeDashoffset = String(100 - s.keyT * 100); }
+  lastKey = s.key; quizCard(s, g, live, now);
   $('watched').hidden = !(s.watched && live && !g);
   $('cctv').hidden = !watching(); if (watching()) put('cctv', `<b>CAM ${tv + 1}</b><span>${CCTV[tv].name}</span><i>REC</i>`);
   const zn = self && live ? zoneAt(self.x, self.z) : null; if (zn && zn.id !== zone) { zone = zn.id; zoneT = now; put('zone', `<b>${zn.name}</b><span>${zn.hint}</span>`); } else if (!zn) zone = '';

@@ -9,7 +9,7 @@ function delayed(lag: number, jitter: number) {
   let last = 0;
   return (fn: () => void) => {
     if (!lag && !jitter) return fn();
-    last = Math.max(last, performance.now() + lag + Math.random() * jitter);
+    last = Math.max(last + 2, performance.now() + lag + Math.random() * jitter);
     setTimeout(fn, last - performance.now());
   };
 }

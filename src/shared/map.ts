@@ -18,7 +18,7 @@ const T = 1.1; // shelf thickness
 export interface Zone { id: 'meat' | 'fish' | 'taste' | 'music' | 'clothes' | 'dry' | 'tech' | 'toys' | 'fruit' | 'front'; name: string; hint: string; x0: number; x1: number; z0: number; z1: number; floor: string }
 export const ZONES: Zone[] = [
   { id: 'meat', name: 'Quầy thịt', hint: 'Hơi lạnh mù mịt, khó nhìn từ xa', x0: -24, x1: -11, z0: -17, z1: -8.6, floor: '#e9d3d0' },
-  { id: 'fish', name: 'Quầy hải sản', hint: 'Sàn ướt: chạy là trượt ngã!', x0: -10, x1: 2, z0: -17, z1: -8.6, floor: '#bfe0ea' },
+  { id: 'fish', name: 'Quầy hải sản', hint: 'Sàn ướt: bảo vệ mà chạy là trượt ngã!', x0: -10, x1: 2, z0: -17, z1: -8.6, floor: '#bfe0ea' },
   { id: 'taste', name: 'Quầy ăn thử', hint: 'Bàn ghế chật chội, dễ kẹt đường', x0: 3, x1: 15.6, z0: -17, z1: -8.6, floor: '#f6d2dc' },
   { id: 'music', name: 'Phòng loa', hint: 'Chỉ có một lối ra vào', x0: 16.6, x1: 24, z0: -17, z1: -8.2, floor: '#8f9fc4' },
   { id: 'clothes', name: 'Quần áo', hint: 'Vào phòng thử để thay bộ khác', x0: -24, x1: -12, z0: -7.6, z1: 4.6, floor: '#d9cbee' },

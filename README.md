@@ -2,9 +2,9 @@
 
 Game 2–7 người trên trình duyệt PC: một người làm bảo vệ (đủ 7 người thì hai), những người còn lại giả làm khách NPC để lén phá siêu thị.
 
-- Siêu thị 48×34 m, 9 khu, mỗi khu một đặc điểm riêng. 46 khách do máy điều khiển.
+- Siêu thị 48×34 m, 9 khu, mỗi khu một đặc điểm riêng. 32 khách do máy điều khiển.
 - Phe Phá Hoại: 8 trò phá, chuyền gà, hai người khiêng ma-nơ-canh, nhiệm vụ bí mật, phá đủ thì đi bộ ra cửa.
-- Bảo vệ: chạy nhanh hơn khách khoảng 35%, hỏi thăm, thổi còi, xem camera, nghe chuông báo chỗ bị phá.
+- Bảo vệ: là người duy nhất chạy được, hỏi khách câu trắc nghiệm A, B, C, D, thổi còi, xem camera, nghe chuông báo chỗ bị phá.
 - Phòng công khai (hiện trong danh sách) hoặc riêng tư (chỉ vào bằng mã hay link). Bấm Chơi thì bốc thăm bảo vệ, mỗi người làm bảo vệ một vòng.
 - 6 sự kiện loa phát thanh. Người bị bắt được chọn sự kiện kế tiếp.
 - Trong game: H xem cách chơi, O mở cài đặt.

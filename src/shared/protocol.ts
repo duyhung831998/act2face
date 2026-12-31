@@ -9,7 +9,7 @@ export const EVENTS: Record<number, { name: string; call: string; actor: string;
   3: { name: 'Xếp hàng ngay', call: 'Mời quý khách xếp hàng!', actor: 'Ra chỗ quầy thu ngân, đứng vào hàng', seconds: 13 },
   4: { name: 'Giảm giá sốc', call: 'Giảm giá sốc!', actor: 'Đi bộ theo đám đông, hoặc tranh thủ chỗ vắng', seconds: 18 },
   5: { name: 'Mất điện', call: 'Ơ, mất điện rồi!', actor: 'Tối rồi, tranh thủ đi! Nhớ đứng yên trước khi có điện', seconds: 9 },
-  6: { name: 'Người nổi tiếng', call: 'Có người nổi tiếng kìa!', actor: 'Bu lại chụp ảnh như mọi người', seconds: 17 },
+  6: { name: 'Người nổi tiếng', call: 'Có người nổi tiếng kìa!', actor: 'Bu lại chụp ảnh như mọi người', seconds: 20 },
 };
 export const EV_WARN = 3;
 export const MSG_INPUT = 1, MSG_SNAP = 2;
@@ -36,6 +36,8 @@ export type ServerMsg =
   | { t: 'pick'; options: number[]; chosen: number }
   | { t: 'event'; id: number; at: number; x: number; z: number }
   | { t: 'fx'; kind: 'whistle' | 'push' | 'done' | 'scold' | 'caught' | 'bell' | 'ask' | 'reply' | 'pass' | 'alarm' | 'escape' | 'open' | 'door' | 'noise' | 'dress' | 'pick' | 'sip' | 'hic' | 'box' | 'unbox' | 'drop' | 'lamp' | 'slip' | 'crash' | 'bump'; x: number; z: number; text?: string; a?: number; b?: number; n?: number }
+  /** who (an ent) is being asked what; only they and the guard who asks get it. Then what they chose (0: ran out of time) and what was right. */
+  | { t: 'quiz'; who: number; q: string; a: string[] } | { t: 'quizend'; who: number; pick: number; right: number }
   | { t: 'result'; winner: 'actors' | 'guard'; reason: string; awards: Award[] }
   | { t: 'error'; text: string };
 export type ClientMsg =
@@ -44,20 +46,16 @@ export type ClientMsg =
 /** A line on the list of public rooms. */
 export interface RoomInfo { code: string; host: string; players: number; max: number; playing: boolean }
 
-/** What the guard may ask for. The keys that do it never change, so regulars know them by heart; each starts with a different one. */
-export const ASKS: { name: string; keys: [number, number, number] }[] = [
-  { name: '', keys: [0, 0, 0] }, { name: 'Vẫy tay', keys: [1, 3, 4] }, { name: 'Cúi chào', keys: [3, 2, 4] }, { name: 'Giơ ngón cái', keys: [2, 4, 1] }, { name: 'Nhún vai', keys: [4, 1, 2] },
-];
 /** flags: 1 chicken bulge, 2 paper on back, 4 spotlight, 8 carrying mannequin, 16.. cheeks (0-7), 128 stained hands shining under the lamp, 256 lamp switched on */
 export interface SnapEnt { id: number; x: number; z: number; yaw: number; mode: number; vx: number; vz: number; flags: number }
 export interface Snap {
   tick: number; phase: number; time: number; done: number; whistles: number; calm: number; progress: number; target: number;
-  ev: number; evWarn: boolean; evT: number; key: number; keyT: number; /** which of the ASKS you have to answer (0 none), and how many of its keys are done */ asked: number; step: number; ask: number; pass: number; watched: boolean;
+  ev: number; evWarn: boolean; evT: number; key: number; keyT: number; /** which kind of QUIZ you have to answer (0 none) */ asked: number; ask: number; pass: number; watched: boolean;
   /** seconds until something new can be picked up, and whether the fitting room has been used this round */ wait: number; dressed: boolean;
   ack: number; self: { x: number; z: number; vx: number; vz: number; yaw: number; mode: number; modeT: number; load: number; item: number; zip: number } | null;
   ents: SnapEnt[];
 }
-const HEAD = 27, SELF = 26, ENT = 12, VEL = 20; // velocity in 1/20 m/s
+const HEAD = 27, SELF = 27, ENT = 12, VEL = 20; // velocity in 1/20 m/s
 
 const clamp8 = (n: number) => Math.max(-127, Math.min(127, Math.round(n)));
 const u8 = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -66,13 +64,13 @@ export function encodeSnap(s: Snap): ArrayBuffer {
   v.setUint8(0, MSG_SNAP); v.setUint32(1, s.tick); v.setUint8(5, s.phase); v.setUint16(6, Math.max(0, Math.round(s.time * 10)));
   v.setUint8(8, s.done); v.setUint8(9, s.whistles); v.setUint8(10, u8(s.progress * 255)); v.setUint8(11, s.target);
   v.setUint32(12, s.ack); v.setUint8(16, s.self ? 1 : 0); v.setUint8(17, Math.ceil(s.calm));
-  v.setUint8(18, s.ev | (s.evWarn ? 16 : 0)); v.setUint8(19, u8(s.evT * 10)); v.setUint8(20, s.key | s.asked << 3 | s.step << 6); v.setUint8(21, u8(s.keyT * 255));
+  v.setUint8(18, s.ev | (s.evWarn ? 16 : 0)); v.setUint8(19, u8(s.evT * 10)); v.setUint8(20, s.key | s.asked << 3); v.setUint8(21, u8(s.keyT * 255));
   v.setUint8(22, u8(Math.ceil(s.ask))); v.setUint8(23, s.pass); v.setUint8(24, s.watched ? 1 : 0); v.setUint8(25, u8(Math.ceil(s.wait))); v.setUint8(26, s.dressed ? 1 : 0);
   let o = HEAD;
   if (s.self) {
     const b = s.self;
     for (const f of [b.x, b.z, b.vx, b.vz, b.yaw]) { v.setFloat32(o, f); o += 4; }
-    v.setUint8(o, b.mode); v.setUint16(o + 1, b.modeT); v.setUint8(o + 3, b.load); v.setUint8(o + 4, b.item); v.setUint8(o + 5, b.zip); o += 6;
+    v.setUint8(o, b.mode); v.setUint16(o + 1, b.modeT); v.setUint8(o + 3, b.load); v.setUint8(o + 4, b.item); v.setUint16(o + 5, b.zip); o += 7;
   }
   v.setUint8(o++, s.ents.length);
   for (const e of s.ents) {
@@ -87,8 +85,8 @@ export function decodeSnap(buf: ArrayBuffer): Snap {
   let o = HEAD, self: Snap['self'] = null;
   if (v.getUint8(16)) {
     const f = () => { const r = v.getFloat32(o); o += 4; return r; };
-    self = { x: f(), z: f(), vx: f(), vz: f(), yaw: f(), mode: v.getUint8(o), modeT: v.getUint16(o + 1), load: v.getUint8(o + 3), item: v.getUint8(o + 4), zip: v.getUint8(o + 5) };
-    o += 6;
+    self = { x: f(), z: f(), vx: f(), vz: f(), yaw: f(), mode: v.getUint8(o), modeT: v.getUint16(o + 1), load: v.getUint8(o + 3), item: v.getUint8(o + 4), zip: v.getUint16(o + 5) };
+    o += 7;
   }
   const n = v.getUint8(o++), ents: SnapEnt[] = [];
   for (let i = 0; i < n; i++, o += ENT) ents.push({
@@ -97,7 +95,7 @@ export function decodeSnap(buf: ArrayBuffer): Snap {
   });
   return { tick: v.getUint32(1), phase: v.getUint8(5), time: v.getUint16(6) / 10, done: v.getUint8(8), whistles: v.getUint8(9), calm: v.getUint8(17),
     progress: v.getUint8(10) / 255, target: v.getUint8(11), ack: v.getUint32(12), ev: v.getUint8(18) & 15, evWarn: (v.getUint8(18) & 16) > 0, evT: v.getUint8(19) / 10,
-    key: v.getUint8(20) & 7, asked: v.getUint8(20) >> 3 & 7, step: v.getUint8(20) >> 6, keyT: v.getUint8(21) / 255, ask: v.getUint8(22), pass: v.getUint8(23), watched: v.getUint8(24) > 0, wait: v.getUint8(25), dressed: v.getUint8(26) > 0, self, ents };
+    key: v.getUint8(20) & 7, asked: v.getUint8(20) >> 3 & 7, keyT: v.getUint8(21) / 255, ask: v.getUint8(22), pass: v.getUint8(23), watched: v.getUint8(24) > 0, wait: v.getUint8(25), dressed: v.getUint8(26) > 0, self, ents };
 }
 
 export function encodeInputs(firstSeq: number, inputs: Input[]): ArrayBuffer {

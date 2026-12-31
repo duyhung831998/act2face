@@ -1,16 +1,17 @@
 // The whole game rule set. Runs inside the Cloudflare room, and also inside the
 // browser for practice mode. No timers and no I/O in here: call tick() at 30 Hz.
 import { CHICKEN_DROP, collide, DESK, DOORS, EXIT, FITTING, free, GUARD_SPAWN, inPit, inWet, lineClear, DROPS, MANNEQUIN_HOME, QUEUE, RADIUS, SALES, SPOTS, ST, STATIONS, STATION_RANGE, tally, type Spot } from './map.ts';
-import { ACT, BTN_RUN, BTN_WORK, DT, forGuard, IDLE_INPUT, isFast, isAsk, isFrozen, isWork, ITEM, MODE, RUN, setMode, stepBody, WALK, wrap, ZIP, type Body, type Input } from './motion.ts';
+import { ACT, BTN_RUN, BTN_WORK, DT, forGuard, IDLE_INPUT, isFast, isAsk, isFrozen, isWork, ITEM, MODE, setMode, stepBody, wrap, ZIP, type Body, type Input } from './motion.ts';
 import { CAST_IDS, CLASH } from './cast.ts';
 import { aim, Brain, pick, pose, shopper, type Rng } from './brain.ts';
-import { ASKS, decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg, type Thing } from './protocol.ts';
+import { draw as drawQuiz, type Quiz } from './quiz.ts';
+import { decodeInputs, encodeSnap, EV, EV_WARN, EVENTS, isLive, PHASE, PROMPT, type Award, type ClientMsg, type EntInfo, type Look, type MannequinState, type ServerMsg, type Thing } from './protocol.ts';
 
 export const RULES = {
-  crowd: 46, maxPlayers: 7, twoGuards: 7, dollPoints: 3, holdSeat: 20 * 30, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
+  crowd: 32, maxPlayers: 7, twoGuards: 7, dollPoints: 3, holdSeat: 20 * 30, prep: 11, play: 270, escape: 45, reveal: 16, calm: 18, alarmDelay: 4,
   quota: (actors: number) => [0, 3, 4, 5, 6][Math.min(4, actors)],
   whistles: (actors: number) => actors + 2,
-  whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 15, askTime: 3.6, poseTime: 1.7, npcFlub: 0.12, doorCool: 20, itemCool: 30,
+  whistleRange: 2.4, pushRange: 1.35, askRange: 2.6, passRange: 1.7, askCool: 15, askTime: 12, poseTime: 1.7, npcFlub: 0.12, npcWrong: 0.17, doorCool: 20, itemCool: 30,
   firstEvent: 30, eventGap: 38,
   pickRange: 1.15, lampRange: 7, lamp: 240, ink: 450, peelLife: 45 * 30, peels: 8,
 };
@@ -21,7 +22,7 @@ const STOCK: { k: number; n: number; again: number; first: number }[] = [
 /** Which animation goes with which piece of mischief. */
 const WORK_MODE = [MODE.GRAB, MODE.CRABS, MODE.TAGS, MODE.EAT, MODE.LIFT, MODE.DIAL, MODE.PULL, MODE.STICK];
 
-interface Prompt { /** the one key wanted now */ key: number; /** an ASKS entry and how far into its keys */ ask: number; step: number; t: number; len: number; kind: 'ask' | 'dance' | 'star'; reply: number }
+interface Prompt { /** the key wanted, for a question the right answer */ key: number; /** which kind of QUIZ, 0 for events */ ask: number; t: number; len: number; kind: 'ask' | 'dance' | 'star'; reply: number; quiz?: Quiz; by?: Player }
 interface Ent extends Body {
   id: number; look: Look; guard: boolean; pid: number; brain: Brain; sx: number; sz: number; tx: number; tz: number;
   chicken: boolean; cheeks: number; prompt: Prompt | null; sticker: boolean; star: boolean; goneT: number; dress: boolean;
@@ -36,12 +37,12 @@ interface Player {
   secret: Secret | null; stats: Stats; heat: number;
 }
 interface Secret { kind: number; text: string; other: number; n: number; done: boolean }
-interface Stats { tasks: number; pushes: number; flubs: number; near: number; wrong: number; asked: number; ran: number; slips: number }
+interface Stats { tasks: number; pushes: number; flubs: number; near: number; wrong: number; asked: number; slips: number }
 export interface Out { json(pid: number, m: ServerMsg): void; bin(pid: number, b: ArrayBuffer): void }
 
 const BOT_NAMES = ['Máy Tèo', 'Máy Tí', 'Máy Sửu', 'Máy Dần', 'Máy Mão', 'Máy Thìn', 'Máy Tỵ'];
 const PRIME = 4, MAX_QUEUE = 14;
-const newStats = (): Stats => ({ tasks: 0, pushes: 0, flubs: 0, near: 0, wrong: 0, asked: 0, ran: 0, slips: 0 });
+const newStats = (): Stats => ({ tasks: 0, pushes: 0, flubs: 0, near: 0, wrong: 0, asked: 0, slips: 0 });
 const dist = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export class Sim {
@@ -57,6 +58,7 @@ export class Sim {
   done = 0;
   quota = 0;
   whistles = 0;
+  asked = new Set<string>(); // questions used up
   calm = 0; // seconds until the next piece of mischief can start
   work = new Array(STATIONS.length).fill(0);
   chicken = 0; // 0 on the counter, 1 up somebody's shirt, 2 delivered
@@ -278,7 +280,6 @@ export class Sim {
     best((s) => s.slips, 2, 'Nghiện vỏ chuối', (n) => `trượt ngã ${n} lần`);
     best((s) => s.pushes, 2, 'Đô vật siêu thị', (n) => `xô ngã ${n} người`);
     best((s) => s.tasks, 2, 'Trùm phá phách', (n) => `${n} việc xấu`);
-    best((s) => s.ran, 12, 'Vội đi đâu thế', (n) => `chạy ${Math.round(n)} giây`);
     return out.slice(0, 3);
   }
   private startEscape() {
@@ -323,7 +324,6 @@ export class Sim {
         const g = this.guardBy(p.ent)?.ent; if (!g) break;
         p.heat = Math.max(0, p.heat - DT / 28);
         if (dist(p.ent, g) < 2.2) { p.stats.near += DT; this.advance(p, 2, DT, 10); }
-        if (Math.hypot(p.ent.vx, p.ent.vz) > 3.2) p.stats.ran += DT;
       }
     }
     if (this.phase === PHASE.PLAY) this.runEvents();
@@ -348,8 +348,8 @@ export class Sim {
   }
   private nextInput(e: Ent, p?: Player): Input {
     if (this.phase === PHASE.REVEAL && (!p || p.caught || e.guard)) return IDLE_INPUT;
-    if (!p) { const i = this.fiddle(e) ?? this.npc(e); return this.dodge(e, { ...i, btn: i.btn & ~BTN_RUN }); } // ordinary shoppers never run: whoever does is a person
-    if (!p.online) return this.dodge(e, this.hurry(e, (p.guard ? null : this.fiddle(e, p)) ?? this.bot(p, e)));
+    if (!p) { const i = this.fiddle(e) ?? this.npc(e); return this.dodge(e, i); }
+    if (!p.online) return this.dodge(e, (p.guard ? null : this.fiddle(e, p)) ?? this.bot(p, e));
     if (!p.primed) return IDLE_INPUT;
     const q = p.queue.shift();
     if (q) { p.ack = q.seq; p.last = q.inp; } else return { ...p.last, act: 0 }; // starved: keep going the same way
@@ -362,9 +362,9 @@ export class Sim {
   private stepEnt(e: Ent, inp: Input, p?: Player) {
     const before = e.mode, had = e.item;
     const hit = stepBody(e, inp, e.guard);
-    if (hit && this.tickNo >= e.steady) { // into the shelves: goods come down, and so does whoever ran, unless it is the guard
-      e.steady = this.tickNo + (e.guard ? 24 : 90); if (e.mode === MODE.FALL) e.prompt = null;
-      this.all({ t: 'fx', kind: 'crash', x: hit.x, z: hit.z, b: e.id, n: Math.hypot(e.vx, e.vz) > 5 ? 1 : 0.8 });
+    if (hit && this.tickNo >= e.steady) { // the guard into the shelves: goods come down
+      e.steady = this.tickNo + 24;
+      this.all({ t: 'fx', kind: 'crash', x: hit.x, z: hit.z, b: e.id, n: 0.9 });
     }
     this.gadgets(e, inp, before, had);
     if (e.cheeks > 0) e.cheeks = Math.max(0, e.cheeks - DT / 9);
@@ -567,8 +567,6 @@ export class Sim {
     if (e.item === ITEM.BOX && (!still || (p && (p.mission >= 0 || e.chicken || gd > 9)))) return null;
     return r() < 1 / 260 ? pose(ACT.USE) : null;
   }
-  /** Fizzy legs run, whoever they belong to. */
-  private hurry(e: Ent, i: Input): Input { return isFast(e, e.guard) && (i.mx || i.mz) && !inWet(e) && !e.guard ? { ...i, btn: i.btn | BTN_RUN } : i; }
 
   // ---- the mannequin: two people, one stiff "customer" ----
   private tryLift() {
@@ -645,10 +643,12 @@ export class Sim {
   private ask(g: Ent, n: number) {
     const o = this.inFront(g, RULES.askRange, (o) => !o.guard && !isFrozen(o.mode));
     if (!o || !this.live) return;
-    const by = this.owner(g); if (by) by.askCool = RULES.askCool;
+    const by = this.owner(g); if (by) by.askCool = RULES.askTime + RULES.askCool; // counted from the answer
     const p = this.owner(o);
     setMode(o, MODE.ASKED);
-    o.prompt = { key: ASKS[n].keys[0], ask: n, step: 0, t: RULES.askTime, len: RULES.askTime, kind: 'ask', reply: p?.online ? -1 : RULES.askTime - 1.1 - this.rng() * 1.5 }; // shoppers take about as long as three keys take a person
+    const quiz = drawQuiz(n, this.rng, this.asked);
+    o.prompt = { key: quiz.right, ask: n, t: RULES.askTime, len: RULES.askTime, kind: 'ask', quiz, by, reply: p?.online ? -1 : RULES.askTime - 3 - (this.rng() + this.rng()) * 3 }; // shoppers read and think for as long as people do
+    for (const q of new Set([by, p])) if (q?.online) this.out.json(q.pid, { t: 'quiz', who: o.id, q: quiz.q, a: quiz.a });
     if (p) { p.stats.asked++; for (const q of this.players) if (q.secret?.other === p.pid) this.advance(q, 0, 1, 1); }
     this.all({ t: 'fx', kind: 'ask', x: g.x, z: g.z, a: g.id, b: o.id, n });
   }
@@ -657,21 +657,24 @@ export class Sim {
   private prompt(e: Ent, inp: Input, p?: Player) {
     const q = e.prompt!, n = inp.act - ACT.REPLY;
     q.t -= DT;
-    let answer = 0;
-    if (q.reply >= 0) { if (q.t <= q.reply) answer = (p || q.kind === 'ask') && this.rng() < RULES.npcFlub ? -1 : q.ask || q.key; } // at events shoppers never slip up
-    else if (n >= 1 && n <= 4) {
-      if (n !== q.key) answer = -1;
-      else if (q.ask && ++q.step < 3) q.key = ASKS[q.ask].keys[q.step];
-      else answer = q.ask || q.key;
+    if (q.quiz) { // one choice, no second thoughts
+      if (e.mode !== MODE.ASKED) { e.prompt = null; return; }
+      const said = q.reply < 0 ? (n >= 1 && n <= 4 ? n : 0) : q.t > q.reply ? 0 : this.rng() < RULES.npcWrong ? 1 + (q.key + Math.floor(this.rng() * 3)) % 4 : q.key;
+      if (!said && q.t > 0) return;
+      const good = said === q.key; e.prompt = null; setMode(e, good ? MODE.THUMB : MODE.FLUB); if (p && !good) p.stats.flubs++;
+      if (q.by) q.by.askCool = Math.min(q.by.askCool, RULES.askCool);
+      for (const w of new Set([q.by, p])) if (w?.online) this.out.json(w.pid, { t: 'quizend', who: e.id, pick: said, right: q.key });
+      this.all({ t: 'fx', kind: 'reply', x: e.x, z: e.z, b: e.id, n: good ? 1 : 0 }); return;
     }
+    let answer = 0;
+    if (q.reply >= 0) { if (q.t <= q.reply) answer = p && this.rng() < RULES.npcFlub ? -1 : q.key; } // at events shoppers never slip up
+    else if (n >= 1 && n <= 4) answer = n === q.key ? n : -1;
     if (!answer && q.t <= 0) answer = q.kind === 'dance' ? 9 : -1; // sitting a step out is only suspicious
     if (!answer) return;
     e.prompt = null;
     if (answer === 9) { if (p) p.stats.flubs++; return; }
-    if (e.mode !== MODE.ASKED && isFrozen(e.mode) && q.kind === 'ask') return;
     if (answer < 0 && p) p.stats.flubs++;
     setMode(e, answer < 0 ? MODE.FLUB : q.kind === 'dance' ? MODE.STEP1 + answer - 1 : MODE.WAVE + answer - 1);
-    if (q.kind === 'ask') this.all({ t: 'fx', kind: 'reply', x: e.x, z: e.z, b: e.id, n: answer < 0 ? 0 : answer });
   }
   private clearPrompts() { for (const e of this.ents) { if (e.mode === MODE.ASKED) { e.mode = MODE.FREE; e.modeT = 0; } e.prompt = null; e.star = false; } }
   private suspect(g: Ent) { return this.inFront(g, RULES.whistleRange, (o) => !o.guard && o.mode !== MODE.CAUGHT); }
@@ -736,17 +739,15 @@ export class Sim {
     turn = Math.max(-1, Math.min(1, turn * 1.7)); const c = Math.cos(turn), n = Math.sin(turn); // turn to the right of someone on my left
     return { ...inp, mx: Math.round((ux * c - uz * n) * l), mz: Math.round((uz * c + ux * n) * l) };
   }
-  /** Running into somebody knocks you both over. The guard is built for it and only breaks his stride. */
+  /** The guard at a run bowls people over and only breaks his stride. Nobody else gets up any speed. */
   private crashes() {
     for (const e of this.ents) {
-      const v = Math.hypot(e.vx, e.vz); if (v < 3.5 || e.goneT || isFrozen(e.mode) || e.mode === MODE.BOX || this.tickNo < e.steady) continue;
+      const v = Math.hypot(e.vx, e.vz); if (!e.guard || v < 3.5 || e.goneT || isFrozen(e.mode) || e.mode === MODE.BOX || this.tickNo < e.steady) continue;
       for (const o of this.ents) {
-        if (o === e || o.goneT || o.mode === MODE.FALL || o.mode === MODE.CAUGHT || o.mode === MODE.DOOR || this.tickNo < o.steady) continue;
+        if (o === e || o.guard || o.goneT || o.mode === MODE.FALL || o.mode === MODE.CAUGHT || o.mode === MODE.DOOR || this.tickNo < o.steady) continue;
         const dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz); if (d > 0.8 || d < 1e-4) continue;
         const ux = dx / d, uz = dz / d; if ((e.vx * ux + e.vz * uz) / v < 0.72 || (e.vx - o.vx) * ux + (e.vz - o.vz) * uz < 2.6) continue;
-        const down = (q: Ent, vx: number, vz: number) => { q.prompt = null; q.steady = this.tickNo + 95; setMode(q, MODE.FALL); q.vx = vx; q.vz = vz; };
-        if (e.guard) { if (o.guard) continue; e.steady = this.tickNo + 12; down(o, ux * 4.4, uz * 4.4); e.vx *= 0.45; e.vz *= 0.45; }
-        else { down(e, e.vx * 0.7 - uz * 0.8, e.vz * 0.7 + ux * 0.8); if (!o.guard) down(o, ux * 3.4, uz * 3.4); }
+        o.prompt = null; o.steady = this.tickNo + 95; setMode(o, MODE.FALL); o.vx = ux * 4; o.vz = uz * 4; e.steady = this.tickNo + 12; e.vx *= 0.45; e.vz *= 0.45;
         this.all({ t: 'fx', kind: 'bump', x: (e.x + o.x) / 2, z: (e.z + o.z) / 2, a: e.id, b: o.id }); break;
       }
     }
@@ -780,12 +781,12 @@ export class Sim {
       const s = Math.floor((EVENTS[1].seconds - ev.t) / 1.6);
       if (s !== ev.step && s < 4) { ev.step = s; ev.key = 1 + Math.floor(this.rng() * 4); ev.told.clear(); }
       const left = Math.min(1.15, (ev.step + 1) * 1.6 - (EVENTS[1].seconds - ev.t) - 0.1);
-      for (const e of this.ents) if (!e.guard && !ev.told.has(e.id) && left > 0.3 && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.goneT) { ev.told.add(e.id); const p = this.owner(e); e.prompt = { key: ev.key, ask: 0, step: 0, t: left, len: 1.15, kind: 'dance', reply: p?.online ? -1 : left * (0.2 + this.rng() * 0.6) }; } // whoever was still getting up joins in late
+      for (const e of this.ents) if (!e.guard && !ev.told.has(e.id) && left > 0.3 && !isFrozen(e.mode) && e.mode !== MODE.BOX && !e.goneT) { ev.told.add(e.id); const p = this.owner(e); e.prompt = { key: ev.key, ask: 0, t: left, len: 1.15, kind: 'dance', reply: p?.online ? -1 : left * (0.2 + this.rng() * 0.6) }; } // whoever was still getting up joins in late
     } else if (ev.id === EV.STAR) {
       const el = EVENTS[6].seconds - ev.t, s = Math.floor((el - 6) / 3), star = ev.star;
       if (star && this.ents.includes(star)) {
         ev.x = star.x; ev.z = star.z;
-        if (s >= 0 && s < 3 && s !== ev.step) { ev.step = s; if (!isFrozen(star.mode)) star.prompt = { key: 1 + Math.floor(this.rng() * 4), ask: 0, step: 0, t: RULES.poseTime, len: RULES.poseTime, kind: 'star', reply: this.replyAt(this.owner(star)) }; }
+        if (s >= 0 && s < 3 && s !== ev.step) { ev.step = s; if (!isFrozen(star.mode)) star.prompt = { key: 1 + Math.floor(this.rng() * 4), ask: 0, t: RULES.poseTime, len: RULES.poseTime, kind: 'star', reply: this.replyAt(this.owner(star)) }; }
       }
     }
     if (ev.t <= 0) {
@@ -943,12 +944,13 @@ export class Sim {
         if (o.guard || this.players.some((q) => q !== p && q.guard && q.chase === o)) continue; // the other one is on to them
         const v = Math.hypot(o.vx, o.vz);
         const odd = o.lit ? 0.35 : o.mode === MODE.BOX ? (v > 0.2 ? 0.05 : 0.0006) : isWork(o.mode) ? 0.2 : o.load === 2 ? 0.2 : o.mode === MODE.PUSH || o.mode === MODE.DOOR ? 0.08 : o.chicken ? 0.05 : o.mode === MODE.FLUB ? 0.012
-          : freeze && v > 0.5 ? 0.05 : v > (RUN + WALK) / 2 ? 0.004 : 0.00004 + (this.owner(o)?.heat ?? 0) * (this.phase === PHASE.ESCAPE ? 0.03 : 0.014); // somebody saw who was hanging around there
+          : freeze && v > 0.5 ? 0.05 : 0.00004 + (this.owner(o)?.heat ?? 0) * (this.phase === PHASE.ESCAPE ? 0.03 : 0.014); // somebody saw who was hanging around there
         if (r() < odd && sees(o, 10.5)) { p.chase = o; p.react = 14; br.stop(); break; }
       }
     }
     if (p.chase) {
       const o = p.chase, dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz);
+      if (o.mode === MODE.ASKED && d < 3) return IDLE_INPUT; // waiting for the answer
       if (p.react-- > 0) return IDLE_INPUT;
       if (!this.ents.includes(o) || o.goneT || p.react < -210) { p.chase = null; br.stop(); return IDLE_INPUT; }
       if (this.suspect(e) === o && d < 2.0) {
@@ -956,7 +958,6 @@ export class Sim {
         const sure = o.lit || isWork(o.mode) || o.load > 0 || o.mode === MODE.FLUB || p.react < -60;
         if (!sure && p.askCool <= 0) { p.react = -61; return aim(0, 0, 0, ACT.ASK + 1 + Math.floor(r() * 4)); }
         if (!sure && (this.owner(o)?.heat ?? 0) < 0.3) { p.chase = null; br.stop(20); return IDLE_INPUT; } // no question to spare: let it go rather than guess
-        if (o.mode === MODE.ASKED) return IDLE_INPUT;
         if (o.mode >= MODE.WAVE && o.mode <= MODE.SHRUG && !o.load && (this.owner(o)?.heat ?? 0) < 0.45) { p.chase = null; br.stop(20); return IDLE_INPUT; } // good answer, off you go
         p.chase = null; return aim(0, 0, 0, ACT.WHISTLE);
       }
@@ -1023,7 +1024,7 @@ export class Sim {
       }
     }
     return encodeSnap({ tick: this.tickNo, phase: this.phase, time: this.time, done: p.guard && this.live ? this.done & ~(1 << ST.STICKER) : this.done, whistles: this.whistles, calm: this.calm,
-      progress: Math.min(1, progress), target, ack: p.ack, ev: ev.id, evWarn: ev.warn, evT: ev.t, key: e?.prompt?.key ?? 0, asked: e?.prompt?.ask ?? 0, step: e?.prompt?.step ?? 0, keyT: e?.prompt ? e.prompt.t / e.prompt.len : 0,
+      progress: Math.min(1, progress), target, ack: p.ack, ev: ev.id, evWarn: ev.warn, evT: ev.t, key: e?.prompt && !e.prompt.ask ? e.prompt.key : 0, asked: e?.prompt?.ask ?? 0, keyT: e?.prompt ? e.prompt.t / e.prompt.len : 0,
       ask: p.askCool, pass, watched: this.guards.some((q) => q.ent?.mode === MODE.WATCH), wait: p.ent ? Math.max(0, (p.ent.pocket - this.tickNo) / 30) : 0, dressed: !!p.ent?.dressed,
       self: e ? { x: e.x, z: e.z, vx: e.vx, vz: e.vz, yaw: e.yaw, mode: e.mode, modeT: e.modeT, load: e.load, item: e.item, zip: e.zip } : null,
       ents: this.ents.filter((o) => (!blind || o.guard) && !(o.goneT > 0 && o.goneT < 30 && o !== e)).map((o) => ({ id: o.id, x: o.x, z: o.z, yaw: o.yaw, mode: o.mode, vx: o.vx + o.sx, vz: o.vz + o.sz,

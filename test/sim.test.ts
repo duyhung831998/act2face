@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { Sim, RULES } from '../src/shared/sim.ts';
 import { BOXES, CHICKEN_DROP, DOORS, EXIT, findPath, FITTING, free, inPit, inWet, lineClear, DROPS, QUEUE, RADIUS, SPOTS, ST, STATIONS } from '../src/shared/map.ts';
 import { ACT, BTN_RUN, BTN_WORK, MODE, stepBody, type Body, type Input, ITEM, ZIP } from '../src/shared/motion.ts';
-import { ASKS, decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
+import { draw as quiz, FACTS, SHOP, TRICKS } from '../src/shared/quiz.ts';
+import { decodeInputs, decodeSnap, encodeInputs, encodeSnap, EV, PHASE, PROMPT, type ServerMsg, type Snap } from '../src/shared/protocol.ts';
 
 function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; }; }
 function room(seed = 1) {
@@ -140,32 +141,38 @@ test('with a sign on the back, even the guard can be shoved over', () => {
   play(sim, 12, [[a, (i) => ({ act: i ? 0 : ACT.PUSH })]]); assert.equal(g.mode, MODE.FALL);
 });
 
-test('the guard picks the question, and it takes its own three keys in order', () => {
-  for (let ask = 1; ask <= 4; ask++) for (const slip of [-1, 0, 2]) {
-    const { sim, guard, actors, snaps } = started(), a = actors[0], g = guard.ent!, keys = ASKS[ask].keys;
-    clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI);
+test('the guard picks the kind of question, and one of four answers is right', () => {
+  for (let ask = 1; ask <= 4; ask++) for (const good of [true, false]) {
+    const { sim, guard, actors, snaps, msgs } = started(), a = actors[0], b = actors[1], g = guard.ent!;
+    clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI); msgs.length = 0;
     play(sim, 6, [[guard, (i) => ({ act: i ? 0 : ACT.ASK + ask })]]); assert.equal(a.ent!.mode, MODE.ASKED);
-    for (let n = 0; n < 3; n++) {
-      if (a.ent!.mode !== MODE.ASKED) break;
-      play(sim, 2, []); const s = snaps.get(a.pid)!; assert.deepEqual([s.asked, s.step, s.key], [ask, n, keys[n]]); assert.equal(snaps.get(guard.pid)!.asked, 0);
-      play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.REPLY + (n === slip ? (keys[n] % 4) + 1 : keys[n]) })]]);
-    }
-    assert.equal(a.ent!.mode, slip < 0 ? MODE.WAVE + ask - 1 : MODE.FLUB);
+    assert.deepEqual([snaps.get(a.pid)!.asked, snaps.get(a.pid)!.key, snaps.get(guard.pid)!.asked], [ask, 0, 0], 'the right answer is not given away');
+    const got = (p: P, t: string) => msgs.filter((m) => m.pid === p.pid && m.m.t === t).map((m) => m.m as any), right = a.ent!.prompt!.key;
+    assert.equal(got(a, 'quiz').length, 1); assert.equal(got(a, 'quiz')[0].right, undefined); assert.equal(got(guard, 'quiz').length, 1); assert.equal(got(b, 'quiz').length, 0);
+    const pick = good ? right : (right % 4) + 1; play(sim, 3, [[a, (i) => ({ act: i ? 0 : ACT.REPLY + pick })]]);
+    assert.equal(a.ent!.mode, good ? MODE.THUMB : MODE.FLUB); assert.deepEqual(got(guard, 'quizend').map((m) => [m.pick, m.right]), [[pick, right]]);
+    assert.ok(guard.askCool <= RULES.askCool && guard.askCool > RULES.askCool - 1, 'the wait runs from the answer');
   }
 });
-test('too slow is wrong too, and the guard has to wait before asking again', () => {
+test('every question has four different answers, and none comes back before the rest have been asked', () => {
+  for (const [bank, kind] of [[TRICKS, 2], [FACTS, 3], [SHOP, 4]] as const) for (const row of bank) { assert.equal(new Set(row.slice(1)).size, 4, row[0]); assert.ok(row[0].length < 62, `${kind} ${row[0]}`); }
+  let s = 7; const r = () => (s = (s * 16807) % 2147483647) / 2147483647, used = new Set<string>(), seen = new Set<string>(), spots = [0, 0, 0, 0, 0];
+  for (let i = 0; i < 2000; i++) { const z = quiz(1 + (i % 4), r, new Set()); assert.equal(new Set(z.a).size, 4); spots[z.right]++; const m = /^(\d+) (.) (\d+)(?: \+ (\d+))? = \?$/.exec(z.q); if (m) assert.equal(Number(z.a[z.right - 1]), (m[2] === '+' ? +m[1] + +m[3] : m[2] === '×' ? +m[1] * +m[3] : +m[1] - +m[3]) + +(m[4] ?? 0), z.q); else if (i % 4 === 0) assert.fail(z.q); }
+  assert.ok(Math.min(...spots.slice(1)) > 400, 'right answers are spread over A to D');
+  for (let i = 0; i < FACTS.length; i++) seen.add(quiz(3, r, used).q); assert.equal(seen.size, FACTS.length); assert.ok(quiz(3, r, used).q);
+});
+test('no answer is wrong too, and the guard has to wait before asking again', () => {
   const { sim, guard, actors } = started(), a = actors[0], g = guard.ent!, ask = () => play(sim, 3, [[guard, (i) => ({ act: i ? 0 : ACT.ASK + 2 })]]);
   clear(sim); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI); ask(); assert.equal(a.ent!.mode, MODE.ASKED);
   play(sim, Math.round(RULES.askTime * 30) - 6, []); assert.equal(a.ent!.mode, MODE.ASKED, 'held until time is up'); play(sim, 6, []); assert.equal(a.ent!.mode, MODE.FLUB);
   play(sim, 60, []); ask(); assert.notEqual(a.ent!.mode, MODE.ASKED); assert.ok(guard.askCool > 5);
   play(sim, RULES.askCool * 30, []); put(g, 11, 12.5, 0); put(a.ent!, 11, 13.9, Math.PI); ask(); assert.equal(a.ent!.mode, MODE.ASKED);
 });
-test('computer shoppers do what they are asked, now and then not', () => {
+test('computer shoppers take their time over an answer and are wrong now and then', () => {
   const { sim, guard } = started(), g = guard.ent!, n = sim.ents.find((e) => !e.pid && !e.guard)!; let good = 0, bad = 0; const took: number[] = [];
-  for (let i = 0; i < 60; i++) { clear(sim); sim.time = 200; guard.askCool = 0; put(g, 11, 12.5, 0); put(n, 11, 13.9, Math.PI); n.mode = MODE.FREE; g.mode = MODE.FREE; const want = 1 + (i % 4); play(sim, 2, [[guard, (k) => ({ act: k ? 0 : ACT.ASK + want })]]); assert.equal(n.mode, MODE.ASKED); let t = 0; while (n.mode === MODE.ASKED) { play(sim, 1, []); t++; } took.push(t / 30); if (n.mode === MODE.WAVE + want - 1) good++; else { assert.equal(n.mode, MODE.FLUB); bad++; } }
-  assert.ok(good > 40 && bad > 0, `${good} right, ${bad} wrong`); assert.ok(Math.min(...took) > 0.9 && Math.max(...took) < 3);
+  for (let i = 0; i < 80; i++) { clear(sim); sim.time = 200; guard.askCool = 0; put(g, 11, 12.5, 0); put(n, 11, 13.9, Math.PI); n.mode = MODE.FREE; g.mode = MODE.FREE; play(sim, 2, [[guard, (k) => ({ act: k ? 0 : ACT.ASK + 1 + (i % 4) })]]); assert.equal(n.mode, MODE.ASKED); let t = 0; while (n.mode === MODE.ASKED) { play(sim, 1, []); t++; } took.push(t / 30); if (n.mode === MODE.THUMB) good++; else { assert.equal(n.mode, MODE.FLUB); bad++; } }
+  assert.ok(good > 52 && bad > 4, `${good} right, ${bad} wrong`); assert.ok(Math.min(...took) > 2.8 && Math.max(...took) < 9.2);
 });
-
 test('enough mischief opens the doors, and walking out wins', () => {
   const { sim, actors, guard } = started();
   const jobs = [ST.CRABS, ST.TAGS, ST.SAUSAGE, ST.MUSIC, ST.CANS], a = actors[0];
@@ -186,13 +193,15 @@ test('nobody out in time means the guard wins, and so does running down the cloc
   const e2 = q.msgs.findLast((x) => x.m.t === 'result')!.m; assert.ok(e2.t === 'result' && e2.winner === 'guard');
 });
 
-test('running on the wet floor ends on your backside, walking does not', () => {
-  const S = STATIONS[ST.CRABS];
-  for (const btn of [0, BTN_RUN]) {
-    const e: Body = { x: S.x, z: S.z + 1, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0, item: 0, zip: 0 }; let wet = false, fell = false;
-    for (let i = 0; i < 40; i++) { stepBody(e, { ...ZERO, mz: i % 40 < 20 ? 127 : -127, btn }, false); wet ||= inWet(e); fell ||= e.mode === MODE.FALL; }
-    assert.ok(wet); assert.equal(fell, btn === BTN_RUN);
-  }
+test('only the guard can run, and running through a puddle still ends on your backside', () => {
+  const S = STATIONS[ST.CRABS], go = (guard: boolean, btn: number, zip = 0) => {
+    const e: Body = { x: S.x, z: S.z + 1, vx: 0, vz: 0, yaw: 0, mode: 0, modeT: 0, load: 0, item: 0, zip }; let wet = false, fell = false, top = 0;
+    for (let i = 0; i < 40; i++) { stepBody(e, { ...ZERO, mz: i % 40 < 20 ? 127 : -127, btn }, guard); wet ||= inWet(e); fell ||= e.mode === MODE.FALL; if (!fell) top = Math.max(top, Math.hypot(e.vx, e.vz)); }
+    assert.ok(wet); return { fell, top };
+  };
+  assert.equal(go(true, BTN_RUN).fell, true); assert.equal(go(true, 0).fell, false);
+  for (const zip of [0, ZIP.SODA]) assert.equal(go(false, BTN_RUN, zip).fell, false);
+  assert.equal(go(false, BTN_RUN).top, go(false, 0).top, 'Shift does nothing for a saboteur');
 });
 
 test('running in circles does not shake off the guard', () => {
@@ -221,7 +230,7 @@ test('every loudspeaker event runs its course and hands the shop back', () => {
   for (const id of [EV.DANCE, EV.FREEZE, EV.QUEUE, EV.SALE, EV.DARK, EV.STAR]) {
     const { sim, msgs, actors } = started(5, id + 20); clear(sim, sim.ents.filter((e) => !e.pid)); for (const e of sim.ents) if (!e.pid) e.brain.stop(10);
     sim.beginEvent(id); assert.ok(msgs.some((x) => x.pid === actors[0].pid && x.m.t === 'event' && x.m.id === id));
-    run(sim, 30 * 23); assert.equal(sim.event.id, 0, `event ${id} ended`);
+    run(sim, 30 * 26); assert.equal(sim.event.id, 0, `event ${id} ended`);
     assert.ok(!sim.ents.some((e) => e.mode === MODE.STATUE || e.star || e.prompt));
   }
 });
@@ -230,10 +239,10 @@ test('at every event each and every computer shopper joins in', () => {
   for (const seed of [3, 14, 25, 36, 47, 58, 69]) for (const id of [EV.DANCE, EV.FREEZE, EV.QUEUE, EV.SALE, EV.DARK, EV.STAR]) {
     const { sim } = started(5, seed * 10 + id); run(sim, 30 * 12); // let them scatter, pick things up and hide in cartons
     sim.players.forEach((p) => { if (p.ent) p.ent.goneT = 0; }); sim.nextEvent = 1e9; const npcs = sim.ents.filter((e) => !e.pid), say = (e: E) => `event ${id} seed ${seed}: shopper ${e.id} mode ${e.mode} at ${e.x.toFixed(1)},${e.z.toFixed(1)}`;
-    sim.beginEvent(id); const total = { [EV.DANCE]: 6.4, [EV.FREEZE]: 4, [EV.QUEUE]: 13, [EV.SALE]: 18, [EV.DARK]: 9, [EV.STAR]: 17 }[id]!, danced = new Map(npcs.map((e) => [e, new Set<number>()])), fell = new Set<E>(); // flat on the floor when the music starts is an excuse anybody can see
+    sim.beginEvent(id); const total = { [EV.DANCE]: 6.4, [EV.FREEZE]: 4, [EV.QUEUE]: 13, [EV.SALE]: 18, [EV.DARK]: 9, [EV.STAR]: 20 }[id]!, danced = new Map(npcs.map((e) => [e, new Set<number>()])), fell = new Set<E>(); // flat on the floor when the music starts is an excuse anybody can see
     run(sim, 91); assert.equal(sim.event.warn, false);
     while (sim.event.id === id && sim.event.t > 0.2) {
-      sim.tick(); for (const e of npcs) assert.ok(e.mode === MODE.FALL || Math.hypot(e.vx, e.vz) < 2.4, say(e) + ' is running'); const el = total - sim.event.t, star = sim.event.star;
+      sim.tick(); for (const e of npcs) assert.ok(e.mode === MODE.FALL || Math.hypot(e.vx, e.vz) < 3.2, say(e) + ' is running'); const el = total - sim.event.t, star = sim.event.star;
       for (const e of npcs) {
         if (e.mode === MODE.FALL) fell.add(e);
         assert.notEqual(e.mode, MODE.FLUB, say(e)); assert.notEqual(e.mode, MODE.BOX, say(e));
@@ -242,7 +251,7 @@ test('at every event each and every computer shopper joins in', () => {
         if (id === EV.DARK && el > 0.6) assert.ok(Math.hypot(e.vx, e.vz) < 0.4, say(e));
         if (id === EV.QUEUE && el > 11) assert.ok(QUEUE.some((q) => Math.hypot(q.x - e.x, q.z - e.z) < 0.9), say(e));
         if (id === EV.SALE && el > 16) assert.ok(Math.hypot(sim.event.x - e.x, sim.event.z - e.z) < 6.5, say(e));
-        if (id === EV.STAR && el > 15.5 && e !== star) assert.ok(e.mode === MODE.PHOTO && Math.hypot(star!.x - e.x, star!.z - e.z) < 6.5, say(e) + ` star ${star!.x.toFixed(1)},${star!.z.toFixed(1)}`);
+        if (id === EV.STAR && el > 18.5 && e !== star) assert.ok(e.mode === MODE.PHOTO && Math.hypot(star!.x - e.x, star!.z - e.z) < 6.5, say(e) + ` star ${star!.x.toFixed(1)},${star!.z.toFixed(1)}`);
       }
     }
     if (id === EV.DANCE) for (const [e, s] of danced) assert.ok(s.size === 4 || (fell.has(e) && s.size === 3), say(e) + ` danced ${[...s]}`);
@@ -317,9 +326,10 @@ test('picking up: only your own side\'s things, one at a time, and it is replace
   play(sim, 20, [[a, use]]); assert.equal(a.ent!.item, ITEM.SODA); assert.equal(sim.things.length, 0); assert.ok(sim.restock[2] < 1e9 + 1);
 });
 
-test('soda beats the guard for three seconds, then hiccups; coffee makes the guard faster still', () => {
-  const run = (guard: boolean, zip: number, n: number) => { const e: Body = { x: -10, z: 14, vx: 0, vz: 0, yaw: 1.57, mode: 0, modeT: 0, load: 0, item: 0, zip }; let top = 0; for (let i = 0; i < n; i++) { stepBody(e, { mx: 127, mz: 0, btn: BTN_RUN, act: 0 }, guard); top = Math.hypot(e.vx, e.vz); } return top; };
-  assert.ok(run(false, ZIP.SODA, 60) > run(true, 0, 60)); assert.ok(run(false, ZIP.HIC, 60) < run(true, 0, 60)); assert.ok(run(true, ZIP.COFFEE, 60) > 6.5);
+test('soda makes for a brisk walk, slower than the guard at a run; coffee makes the guard faster still', () => {
+  const top = (guard: boolean, zip: number) => { const e: Body = { x: -10, z: 14, vx: 0, vz: 0, yaw: 1.57, mode: 0, modeT: 0, load: 0, item: 0, zip }; let v = 0; for (let i = 0; i < 40; i++) { stepBody(e, { ...ZERO, mx: 127, btn: BTN_RUN }, guard); v = Math.max(v, Math.hypot(e.vx, e.vz)); } return v; };
+  const walk = top(false, 0), soda = top(false, ZIP.SODA), hic = top(false, ZIP.HIC), run = top(true, 0), coffee = top(true, ZIP.COFFEE);
+  assert.ok(soda > walk * 1.25 && soda < run * 0.8, `${walk} ${soda} ${run}`); assert.equal(hic, walk); assert.ok(coffee > run * 1.15);
 });
 
 test('under a carton you creep, cannot work, and come out again', () => {
@@ -405,8 +415,8 @@ test('seven people play with two guards, who work side by side', () => {
 });
 
 test('snapshots survive the trip and bad packets are ignored', () => {
-  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, asked: 3, step: 2, ask: 9, pass: 2, watched: true, wait: 42, dressed: true, ack: 70000,
-    self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2, item: 5, zip: 240 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x1ff }] };
+  const s: Snap = { tick: 99, phase: 2, time: 123.4, done: 0b10100101, whistles: 3, calm: 7, progress: 0.2, target: PROMPT.DRESS, ev: 6, evWarn: true, evT: 3, key: 4, keyT: 1, asked: 3, ask: 9, pass: 2, watched: true, wait: 42, dressed: true, ack: 70000,
+    self: { x: 1.5, z: -2.5, vx: 0.5, vz: 0, yaw: 1, mode: 39, modeT: 300, load: 2, item: 5, zip: 330 }, ents: [{ id: 51, x: -23.5, z: 16.5, yaw: 0, mode: 38, vx: 1, vz: -1, flags: 0x1ff }] };
   const d = decodeSnap(encodeSnap(s)); assert.ok(Math.abs(d.progress - 0.2) < 0.003); assert.deepEqual({ ...d, progress: 0.2 }, s);
   assert.equal(decodeInputs(new ArrayBuffer(3)), null);
   assert.equal(decodeInputs(new Uint8Array([1, 0, 0, 0, 1, 200, 0]).buffer), null);
@@ -420,18 +430,17 @@ test('everybody wears one of five colours, and players share theirs with shopper
   assert.ok(by.size <= 5 && [...by.keys()].every((k) => k >= 0 && k < 5)); for (const n of by.values()) assert.ok(n >= 3, `only ${n} in one colour`);
 });
 
-test('running into somebody knocks both down, walking does not, and the guard keeps his feet', () => {
+test('the guard at a run bowls people over and keeps his feet, nobody else knocks anyone down', () => {
   const { sim, actors: [a, b], guard, msgs } = started(3), go = (p: P, btn: number, n = 22) => { let down = [false, false, false]; for (let i = 0; i < n; i++) { play(sim, 1, [[p, { mz: 127, btn }]]); down = [a, b, guard].map((q, k) => down[k] || q.ent!.mode === MODE.FALL); } return down; };
   const set = (p: P, q: P) => { clear(sim); for (const w of [a, b, guard]) { put(w.ent!, -20, 10); w.ent!.steady = 0; } put(p.ent!, -10.8, 6.9); put(q.ent!, -10.8, 9.2, 3); };
   set(a, b); assert.deepEqual(go(a, 0, 45), [false, false, false]);
-  set(a, b); msgs.length = 0; assert.deepEqual(go(a, BTN_RUN), [true, true, false]); assert.ok(kinds(msgs, a.pid).includes('bump'));
-  set(guard, a); assert.deepEqual(go(guard, BTN_RUN), [true, false, false]);
-  set(a, guard); assert.deepEqual(go(a, BTN_RUN), [true, false, false]);
+  set(a, b); msgs.length = 0; assert.deepEqual(go(a, BTN_RUN), [false, false, false]);
+  set(guard, a); assert.deepEqual(go(guard, BTN_RUN), [true, false, false]); assert.ok(kinds(msgs, a.pid).includes('bump'));
 });
-test('running flat into a shelf brings goods and runner down, walking up to it does not', () => {
+test('the guard running flat into a shelf brings goods down, walking up to it does not', () => {
   const { sim, actors: [a], guard, msgs } = started(3), s = BOXES.find((b) => b.kind === 'shelf')!, x = (s.x0 + s.x1) / 2; clear(sim);
   const go = (p: P, btn: number) => { let fell = false; put(p.ent!, x, s.z1 + 3); p.ent!.steady = 0; msgs.length = 0; for (let i = 0; i < 40; i++) { play(sim, 1, [[p, { mz: -127, btn }]]); fell ||= p.ent!.mode === MODE.FALL; assert.ok(p.ent!.z > s.z1 + 0.2, 'never into the shelf'); } return [fell, kinds(msgs, a.pid).filter((k) => k === 'crash').length > 0]; };
-  assert.deepEqual(go(a, 0), [false, false]); assert.deepEqual(go(a, BTN_RUN), [true, true]);
+  assert.deepEqual(go(a, 0), [false, false]); assert.deepEqual(go(a, BTN_RUN), [false, false]);
   put(a.ent!, -20, 10); assert.deepEqual(go(guard, BTN_RUN), [false, true]);
 });
 test('nobody stands inside anybody else, however crowded it gets', () => {
@@ -448,7 +457,7 @@ test('after using something you wait half a minute for the next, on either side'
   }
 });
 test('the fitting room works once a round for everybody, and again in the next round', () => {
-  const { sim, actors: [a], snaps, msgs } = started(3); clear(sim); const went = () => kinds(msgs, a.pid).filter((k) => k === 'dress').length;
+  const { sim, actors: [a], snaps, msgs } = started(3); clear(sim); sim.ents.forEach((e) => { if (e !== a.ent) e.dressed = true; }); msgs.length = 0; const went = () => kinds(msgs, a.pid).filter((k) => k === 'dress').length;
   const visit = () => { put(a.ent!, FITTING.x, FITTING.z); a.working = false; play(sim, 60, [[a, (i) => ({ btn: i > 1 && i < 6 ? BTN_WORK : 0 })]]); };
   visit(); assert.equal(went(), 1); assert.equal(snaps.get(a.pid)!.dressed, true); visit(); assert.equal(went(), 1);
   sim.startRound(); assert.ok(sim.ents.every((e) => !e.dressed));

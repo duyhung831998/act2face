@@ -5,7 +5,7 @@ import { collide, crashInto, cushion, inPit, inWet } from './map.ts';
 
 export const TICK_HZ = 30;
 export const DT = 1 / TICK_HZ;
-export const WALK = 2.3, RUN = 4.3, GUARD_WALK = 2.7, GUARD_RUN = 5.8; // the guard outruns everybody and corners harder, so laps round a shelf never work
+export const WALK = 2.3, GUARD_WALK = 2.7, GUARD_RUN = 4.2, BRISK = 3.1; // only the guard can run at all; brisk is a shopper on soda, still slow enough for a wet floor
 
 export const MODE = {
   FREE: 0, LOOK: 1, SCRATCH: 2, PHONE: 3, DAZE: 4,
@@ -18,7 +18,7 @@ export const MODE = {
   BOX: 41, DRINK: 42, PICK: 43, LAY: 44,
 } as const;
 /** 1-4 are the acting poses. */
-export const ACT = { NONE: 0, PUSH: 5, WHISTLE: 6, DANCE: 7, PASS: 8, WATCH: 10, USE: 11, /** +1..4 the key pressed */ REPLY: 12, /** +1..4 which of the ASKS */ ASK: 20 } as const;
+export const ACT = { NONE: 0, PUSH: 5, WHISTLE: 6, DANCE: 7, PASS: 8, WATCH: 10, USE: 11, /** +1..4 the key pressed, or the answer chosen */ REPLY: 12, /** +1..4 which kind of QUIZ */ ASK: 20 } as const;
 export const isAsk = (act: number) => act > ACT.ASK && act <= ACT.ASK + 4;
 export const BTN_RUN = 1, BTN_WORK = 2;
 export const isWork = (m: number) => m >= MODE.GRAB && m <= MODE.STASH;
@@ -27,18 +27,18 @@ export const isWork = (m: number) => m >= MODE.GRAB && m <= MODE.STASH;
 export interface Input { mx: number; mz: number; btn: number; act: number }
 export const IDLE_INPUT: Input = { mx: 0, mz: 0, btn: 0, act: 0 };
 /** load: 0 empty-handed, 1 a roast chicken up the shirt, 2 one end of a mannequin. */
-export interface Body { x: number; z: number; vx: number; vz: number; yaw: number; mode: number; modeT: number; load: number; /** what is in the pocket (ITEM) */ item: number; /** ticks of fast legs left, hiccups included */ zip: number }
+export interface Body { x: number; z: number; vx: number; vz: number; yaw: number; mode: number; modeT: number; load: number; /** what is in the pocket (ITEM) */ item: number; /** ticks left of what was drunk, hiccups included */ zip: number }
 
 export const ITEM = { NONE: 0, BANANA: 1, BOX: 2, SODA: 3, COFFEE: 4, LAMP: 5 } as const;
 export const forGuard = (k: number) => k >= ITEM.COFFEE;
-/** Soda: 3 s of speed, then 5 s of hiccups. Coffee: 6 s of speed. */
-export const ZIP = { SODA: 240, HIC: 150, COFFEE: 180 } as const;
+/** Soda: 6 s of brisk walking, then 5 s of hiccups. Coffee: the guard runs faster for 6 s. */
+export const ZIP = { SODA: 330, HIC: 150, COFFEE: 180 } as const;
 export const isFast = (b: { zip: number }, guard: boolean) => b.zip > (guard ? 0 : ZIP.HIC);
 
 /** Timed modes run out after modeT ticks. */
 export const LEN: Record<number, number> = {
   [MODE.FALL]: 54, [MODE.PUSH]: 24, [MODE.WHISTLE]: 20, [MODE.SCOLDED]: 90, [MODE.CAUGHT]: 75, [MODE.ANGRY]: 90,
-  [MODE.ASK]: 34, [MODE.ASKED]: 130, [MODE.WAVE]: 38, [MODE.BOW]: 38, [MODE.THUMB]: 38, [MODE.SHRUG]: 38, [MODE.FLUB]: 46,
+  [MODE.ASK]: 34, [MODE.ASKED]: 400, [MODE.WAVE]: 38, [MODE.BOW]: 38, [MODE.THUMB]: 38, [MODE.SHRUG]: 38, [MODE.FLUB]: 46,
   [MODE.STEP1]: 40, [MODE.STEP2]: 40, [MODE.STEP3]: 40, [MODE.STEP4]: 40, [MODE.GIVE]: 18, [MODE.TAKE]: 22, [MODE.DOOR]: 44,
   [MODE.BOX]: 600, [MODE.DRINK]: 22, [MODE.PICK]: 13, [MODE.LAY]: 16,
 };
@@ -50,7 +50,7 @@ export const wrap = (a: number) => a - Math.PI * 2 * Math.floor((a + Math.PI) / 
 
 export function setMode(b: Body, mode: number) { b.mode = mode; b.modeT = LEN[mode] ?? 0; }
 
-/** Running flat into a shelf: fast enough, and everybody but the guard goes down with it. */
+/** Running flat into a shelf brings goods down. */
 export const CRASH = 3.6;
 /** Returns where the furniture was hit, if this step ran into some. */
 export function stepBody(b: Body, inp: Input, guard: boolean): { x: number; z: number } | null {
@@ -73,12 +73,12 @@ export function stepBody(b: Body, inp: Input, guard: boolean): { x: number; z: n
     else if (inp.act >= 1 && inp.act <= 4) b.mode = inp.act;
     else if (inp.act === ACT.DANCE) b.mode = MODE.DANCE;
   }
-  const run = (inp.btn & BTN_RUN) !== 0, pit = inPit(b), fast = isFast(b, guard);
+  const run = guard && (inp.btn & BTN_RUN) !== 0, pit = inPit(b), fast = isFast(b, guard);
   const top = pit ? WALK * 0.55 : b.load === 2 ? WALK * 0.78 : b.mode === MODE.BOX ? WALK * 0.42
-    : guard ? (run ? (fast ? GUARD_RUN * 1.22 : GUARD_RUN) : GUARD_WALK) : run ? (fast ? RUN * 1.42 : RUN) * (b.load ? 0.85 : 1) : WALK;
+    : run ? (fast ? GUARD_RUN * 1.22 : GUARD_RUN) : guard ? GUARD_WALK : fast ? BRISK : WALK;
   const tx = moving ? mx * top : 0, tz = moving ? mz * top : 0;
   const dvx = tx - b.vx, dvz = tz - b.vz, dv = Math.hypot(dvx, dvz);
-  const max = (moving ? (run && (guard || fast) ? 20 : 11) : b.mode === MODE.FALL ? 5 : 13) * DT;
+  const max = (moving ? (run ? 20 : 11) : b.mode === MODE.FALL ? 5 : 13) * DT;
   if (dv <= max) { b.vx = tx; b.vz = tz; } else { b.vx += (dvx / dv) * max; b.vz += (dvz / dv) * max; }
   if (moving) {
     const diff = wrap(Math.atan2(mx, mz) - b.yaw);
@@ -88,7 +88,7 @@ export function stepBody(b: Body, inp: Input, guard: boolean): { x: number; z: n
   // wet floor: running feet shoot out from under you
   if (moving && !isFrozen(b.mode) && b.mode !== MODE.BOX && inWet(b) && Math.hypot(b.vx, b.vz) > 3.4) { setMode(b, MODE.FALL); b.yaw = Math.atan2(b.vx, b.vz); }
   let hit: { x: number; z: number } | null = null;
-  if (moving && !isFrozen(b.mode) && b.mode !== MODE.BOX && Math.hypot(b.vx, b.vz) > CRASH && (hit = crashInto(b)) && !guard) { setMode(b, MODE.FALL); b.yaw = Math.atan2(b.vx, b.vz); }
+  if (moving && !isFrozen(b.mode) && b.mode !== MODE.BOX && Math.hypot(b.vx, b.vz) > CRASH) hit = crashInto(b);
   cushion(b);
   b.x += b.vx * DT; b.z += b.vz * DT;
   collide(b);
