@@ -73,7 +73,7 @@ const handlers = {
       if ([...next.values()].filter((e) => ents.has(e.id) && JSON.stringify(ents.get(e.id)) !== JSON.stringify(e)).length > 3) fresh();
       ents = next; selfId = m.self;
     } else if (m.t === 'state') {
-      const was = state?.phase; state = m; pred.guard = amGuard();
+      const was = state?.phase; if (was === PHASE.LOBBY && m.phase === was) arrivals(state!, m); state = m; pred.guard = amGuard();
       if (m.phase !== was) phaseChanged(m.phase);
       ui();
     } else if (m.t === 'world') { world.chicken = m.chicken; world.mannequin = m.mannequin; things.sync(m.things, m.peels, performance.now() / 1000); }
@@ -85,6 +85,14 @@ const handlers = {
     else if (m.t === 'fx') fx(m);
   },
 };
+/** Rings for people who come in while the room is waiting, not for computer players or a connection that only blinked. */
+const leftAt = new Map<string, number>();
+function arrivals(old: State, now: State) {
+  const t = performance.now(), people = (s: State) => s.players.filter((p) => p.online && !p.bot && p.pid !== me), was = people(old), here = people(now);
+  // by seat to see who is new, by name to know them again: leaving the waiting room gives the seat up
+  for (const p of was) if (!here.some((n) => n.pid === p.pid)) leftAt.set(p.name, t);
+  if (here.some((n) => !was.some((p) => p.pid === n.pid) && t - (leftAt.get(n.name) ?? -1e9) > 4000)) sfx.ting();
+}
 function phaseChanged(ph: number) {
   if (ph !== PHASE.REVEAL) { result = null; replay = null; queue = []; }
   if (overlay === 'name') show('');

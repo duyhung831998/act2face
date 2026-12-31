@@ -54,6 +54,7 @@ export function chatter(on: boolean) { busy = on; if (ac && hum) hum.gain.setTar
 
 /** People do not speak, they squeak: a question or a pop at the pitch of whoever it is. */
 function chirp(o: Out | null, pitch: number, when = 0, asks = false) { hit(o, asks ? 'ask' : 'pop', 0.5, { when, rate: 0.8 + pitch / 900 }); }
+const TING = 0.5;
 export const sfx = {
   whistle(x: number, z: number) { hit(at(x, z, 40), 'whistle', 0.8, { when: 0.1 }); },
   push(x: number, z: number, landed: boolean) { const o = at(x, z); hit(o, 'swing', 0.8, { when: 0.06, rate: 0.8 }); if (landed) { hit(o, 'slap', 1, { when: 0.16 }); hit(o, 'gasp', 0.7, { when: 0.2, rate: 1.25, vary: 0.15 }); hit(o, 'thud', 1, { when: 0.46 }); } },
@@ -72,6 +73,8 @@ export const sfx = {
   caught() { const o = here(); hit(o, 'sad', 0.8, { when: 0.15, vary: 0 }); },
   scold(x: number, z: number) { const o = at(x, z, 26); hit(o, 'gasp', 0.8, { rate: 0.95 }); chirp(o, 160, 0.45, true); hit(here(), 'fall', 0.6, { when: 0.1, vary: 0 }); hit(here(), 'laugh', 0.5, { when: 0.9, vary: 0.03 }); },
   bell() { const o = here(); hit(o, 'bell', 0.75, { vary: 0 }); },
+  /** Somebody walked into the room: two soft tings, heard from another tab as well, so nothing here may wait for a drawn frame. */
+  ting() { void ac?.resume(); const o = here(); hit(o, 'ding', TING, { vary: 0 }); hit(o, 'ding', TING * 0.85, { when: 0.17, rate: 1.26, vary: 0 }); },
   chime() { hit(here(), 'chime', 0.75, { vary: 0 }); },
   alarm() { const o = here(), d = hit(o, 'alarm', 0.5, { vary: 0 }); hit(o, 'alarm', 0.5, { when: d, vary: 0 }); },
   ask(x: number, z: number, p = 170) { chirp(at(x, z), p, 0.08, true); },
